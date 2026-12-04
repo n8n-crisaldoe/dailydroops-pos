@@ -1,0 +1,698 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Coffee POS</title>
+<script src="https://telegram.org/js/telegram-web-app.js"></script>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Outfit:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+<style>
+/* VOICE: a busy barista's tool — quick, calm, zero ambiguity about what was rung up.
+   IDEA: the café order pad and its clip-on ticket rail: tap items onto a ticket, then close it.
+   PICTURE: the menu grid itself, big tap tiles with a running ticket beside/below.
+   COLOUR and TYPE: espresso ink on white, caramel accent; GCash blue and cash green only on payment. Outfit.
+   LAYOUT: phone first (Telegram Mini App) — grid + sticky ticket bar; at 820px+ grid left, ticket right. */
+:root{color-scheme:light;
+--bg:#ffffff;--panel:light-dark(#f6f2ee,#211a15);--card:light-dark(#ffffff,#2a211b);
+--ink:light-dark(#24170f,#f3ebe4);--muted:light-dark(#7a6a5f,#b3a497);--line:light-dark(#e7ded6,#3a2f27);
+--acc:#c8722a;--acc-ink:#ffffff;--acc-soft:light-dark(#fbeee2,#3b2617);
+--gc:#0a6cf0;--gc-soft:light-dark(#e6f0ff,#14253f);--cash:#14905a;--cash-soft:light-dark(#e3f5ec,#123227)}
+:root,:root[data-theme=dark]{color-scheme:light}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.45 Outfit,system-ui,sans-serif;overflow-x:clip}
+button{font:inherit;color:inherit;cursor:pointer}
+button:focus-visible,input:focus-visible{outline:3px solid var(--acc);outline-offset:2px}
+.app{display:grid;grid-template-columns:minmax(0,1fr);min-height:100dvh}
+header{display:flex;align-items:center;gap:12px;padding:14px 16px 8px;flex-wrap:wrap}
+header h1{font-size:22px;line-height:1.1;margin:0;font-weight:800;letter-spacing:-.01em}
+header .who{margin-left:auto;font-size:13px;color:var(--muted)}
+.note{font-size:13px;color:var(--muted);padding:0 16px}
+.cats{display:flex;gap:8px;overflow-x:auto;padding:10px 16px;scrollbar-width:none}
+.cats button{flex:none;border:1px solid var(--line);background:var(--card);border-radius:999px;padding:9px 16px;min-height:44px;font-weight:600;font-size:15px}
+.cats button[aria-pressed=true]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px;padding:6px 16px 120px}
+.tile{position:relative;text-align:left;border:1px solid var(--line);background:var(--card);border-radius:16px;padding:14px 14px 12px;min-height:104px;display:flex;flex-direction:column;gap:2px;transition:transform .12s}
+.tile:active{transform:scale(.97)}
+.tile .n{font-weight:700;font-size:16px;line-height:1.2}
+.tile .v{font-size:13px;color:var(--muted)}
+.tile .p{margin-top:auto;font-weight:700;font-size:16px;white-space:nowrap}
+.tile.on{border-color:var(--acc);background:var(--acc-soft)}
+.avail{border:1px solid var(--line);background:var(--card);border-radius:12px;padding:0 14px;min-height:44px;font-weight:700;font-size:14px}
+.avail[aria-pressed=true]{background:var(--acc);border-color:var(--acc);color:var(--acc-ink)}
+.note span{color:#b5432b;font-weight:600}
+.managebar{margin:8px 16px 0;padding:12px 14px;border-radius:12px;background:var(--acc-soft);font-size:14px}
+.tile.out{background:var(--panel);border-style:dashed}
+.tile.out .n,.tile.out .v,.tile.out .p{opacity:.45}
+.tile.out:not(.manage) .p{text-decoration:line-through}
+.so{align-self:flex-start;margin-bottom:6px;font-size:12px;font-weight:700;color:#b5432b;background:light-dark(#fde8e3,#3a1c16);border-radius:6px;padding:2px 8px}
+.sw{align-self:flex-start;margin-bottom:6px;font-size:12px;font-weight:800;border-radius:999px;padding:3px 10px;background:var(--cash-soft);color:var(--cash)}
+.tile.out .sw{background:light-dark(#fde8e3,#3a1c16);color:#b5432b}
+.tile.manage{border-width:2px}
+.badge{position:absolute;top:10px;right:10px;background:var(--acc);color:var(--acc-ink);border-radius:999px;min-width:28px;height:28px;display:grid;place-items:center;font-weight:800;font-size:14px;padding:0 8px}
+.ticket{position:fixed;left:0;right:0;bottom:0;background:var(--panel);border-top:1px solid var(--line);box-shadow:0 -8px 30px rgb(0 0 0/.08);border-radius:20px 20px 0 0;max-height:88dvh;display:flex;flex-direction:column}
+.bar{display:flex;align-items:center;gap:12px;margin:10px 12px;width:calc(100% - 24px);min-height:62px;padding:10px 16px;border:0;border-radius:16px;background:var(--acc);color:var(--acc-ink);text-align:left;box-shadow:0 6px 18px rgb(200 114 42/.35)}
+.bar .cnt{background:rgb(255 255 255/.22);border-radius:10px;padding:4px 10px;font-weight:800;font-size:15px;white-space:nowrap}
+.bar .chev{flex:1;text-align:center;font-size:18px;font-weight:800;white-space:nowrap}
+.bar .tot{font-weight:800;font-size:20px;white-space:nowrap}
+.bar.empty{background:var(--card);color:var(--muted);border:1px dashed var(--line);box-shadow:none;cursor:default}
+.bar.empty .cnt,.bar.empty .tot{display:none}
+.bar.empty .chev{font-size:15px;font-weight:600}
+.ticket.open .bar{background:var(--ink);color:var(--bg);box-shadow:none}
+[hidden]{display:none!important}
+.quick{display:flex;flex-wrap:wrap;gap:8px}
+.quick button{flex:1 1 72px;min-height:48px;border:1px solid var(--line);background:var(--card);border-radius:12px;font-weight:700;font-size:16px}
+.quick button[aria-pressed=true]{border-color:var(--cash);background:var(--cash-soft);color:var(--cash)}
+.change{display:flex;justify-content:space-between;align-items:center;gap:10px;background:var(--card);border:1px solid var(--line);border-radius:14px;padding:12px 14px;font-size:16px;font-weight:600}
+.change b{font-size:28px;font-weight:800;white-space:nowrap}
+.change.ok b{color:var(--cash)}.change.short b{color:#b5432b}
+.body{overflow-y:auto;padding:0 16px 16px;display:none}
+.ticket.open .body{display:block}
+.lines{list-style:none;margin:0;padding:0}
+.lines li{display:grid;grid-template-columns:minmax(0,1fr) auto auto;align-items:center;gap:10px;padding:10px 0;border-bottom:1px dashed var(--line)}
+.lines .nm{font-weight:600}.lines .sub{font-size:13px;color:var(--muted)}
+.lines .amt{font-weight:700;white-space:nowrap;text-align:right}
+.step{display:flex;align-items:center;border:1px solid var(--line);border-radius:12px;background:var(--card)}
+.step button{border:0;background:none;width:44px;height:44px;font-size:20px;font-weight:700}
+.step span{min-width:24px;text-align:center;font-weight:700}
+.empty{color:var(--muted);text-align:center;padding:18px 0}
+h2{font-size:15px;margin:16px 0 8px;font-weight:700}
+.pay{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+.pay button{border:2px solid var(--line);background:var(--card);border-radius:14px;min-height:56px;font-weight:700;font-size:17px}
+.pay .c[aria-pressed=true]{border-color:var(--cash);background:var(--cash-soft);color:var(--cash)}
+.pay .g[aria-pressed=true]{border-color:var(--gc);background:var(--gc-soft);color:var(--gc)}
+.pay .s[aria-pressed=true]{border-color:var(--acc);background:var(--acc-soft);color:var(--acc)}
+.part{font-size:15px;font-weight:600;color:var(--muted)}.part b{color:var(--ink)}
+.snap{min-height:56px;border:2px dashed var(--gc);background:var(--gc-soft);color:var(--gc);border-radius:14px;font-weight:800;font-size:16px}
+.thumb{display:flex;gap:12px;align-items:center;background:var(--card);border:1px solid var(--line);border-radius:14px;padding:10px}
+.thumb img{width:72px;height:96px;object-fit:cover;border-radius:8px;flex:none;background:var(--panel)}
+.thumb div{display:grid;gap:6px;flex:1}.thumb b{color:var(--cash)}
+.thumb button{justify-self:start;min-height:40px;padding:0 14px;border:1px solid var(--line);background:var(--card);border-radius:10px;font-weight:700}
+.extra{margin-top:12px;display:grid;gap:10px}
+.qr{display:flex;gap:14px;align-items:center;background:var(--card);border:1px solid var(--line);border-radius:14px;padding:12px}
+.qr svg{width:96px;height:96px;flex:none}
+.qr p{margin:0;font-size:14px;color:var(--muted)}
+label{display:grid;gap:4px;font-size:14px;font-weight:600}
+input{font:inherit;font-size:16px;border:1px solid var(--line);background:var(--card);color:var(--ink);border-radius:12px;padding:11px 12px;min-height:44px}
+.sum{display:grid;grid-template-columns:1fr auto;gap:4px;margin-top:14px;font-size:15px}
+.sum .big{font-size:22px;font-weight:800}
+.go{margin-top:14px;width:100%;min-height:56px;border:0;border-radius:14px;background:var(--acc);color:var(--acc-ink);font-weight:800;font-size:18px}
+.go:disabled{opacity:.45;cursor:not-allowed}
+.clear{margin-top:8px;width:100%;min-height:44px;border:0;background:none;color:var(--muted);font-weight:600}
+.done{position:fixed;inset:0;background:var(--bg);display:none;flex-direction:column;align-items:center;justify-content:center;padding:24px;text-align:center;gap:14px;z-index:5}
+.done.show{display:flex}
+.done .ok{width:84px;height:84px;border-radius:50%;background:var(--cash);display:grid;place-items:center;animation:pop .35s ease-out}
+.done .msg{font-size:clamp(20px,5vw,26px);font-weight:700;line-height:1.25;max-width:26ch;text-wrap:balance}
+.done .meta{color:var(--muted);font-size:15px}
+.done .ref{font-weight:800;font-size:18px;background:var(--panel);border-radius:10px;padding:6px 12px;letter-spacing:.02em}
+.done button{min-height:52px;padding:0 28px;border:0;border-radius:14px;background:var(--ink);color:var(--bg);font-weight:800;font-size:17px}
+.toast{position:fixed;left:50%;top:14px;transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:10px 16px;border-radius:12px;font-weight:600;font-size:14px;opacity:0;transition:opacity .2s;pointer-events:none;z-index:6}
+.toast.show{opacity:1}
+@keyframes pop{from{transform:scale(.6);opacity:0}to{transform:scale(1);opacity:1}}
+@media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+@media (min-width:820px){
+  .app{grid-template-columns:minmax(0,1fr) 380px}
+  .grid{padding-bottom:24px}
+  .ticket{position:sticky;top:0;height:100dvh;max-height:none;border-radius:0;border-top:0;border-left:1px solid var(--line);box-shadow:none;grid-column:2;grid-row:1}
+  .ticket .body{display:block}.bar{cursor:default}.bar .chev{display:none}
+  main{grid-column:1;grid-row:1}
+}
+.err{color:#b5432b;font-weight:600;font-size:14px;margin-top:8px;text-align:center}
+.state{padding:40px 24px;text-align:center;color:var(--muted)}
+.state b{display:block;color:var(--ink);font-size:18px;margin-bottom:6px}
+.sheet{position:fixed;inset:0;background:var(--bg);z-index:7;display:flex;flex-direction:column;overflow-y:auto;padding:16px}
+.sheethead{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:10px}
+.sheethead h2{font-size:22px;margin:0}
+.rlist .r{border:1px solid var(--line);border-radius:14px;padding:12px;margin-bottom:10px;display:grid;grid-template-columns:minmax(0,1fr) auto;gap:6px 10px;align-items:center}
+.r .t{font-weight:700}.r .i{grid-column:1/-1;font-size:14px;color:var(--muted)}.r .sub{font-size:13px;color:var(--muted)}
+.vbtn{min-height:44px;padding:0 16px;border:1px solid #b5432b;color:#b5432b;background:var(--card);border-radius:10px;font-weight:700}
+.r.voided{opacity:.6}.r.voided .t{text-decoration:line-through}.tagv{color:#b5432b;font-weight:800;font-size:13px}
+.sheet.modal{inset:auto 0 0 0;max-height:88dvh;border-radius:20px 20px 0 0;box-shadow:0 -10px 40px rgb(0 0 0/.25);z-index:8;gap:12px;padding:20px 16px}
+.modal h2{margin:0;font-size:22px}.vinfo{margin:0;font-weight:600}.vnote{margin:0;font-size:13px;color:var(--muted)}
+.reasons{display:flex;flex-wrap:wrap;gap:8px}.reasons button{min-height:44px;padding:0 14px;border:1px solid var(--line);background:var(--card);border-radius:12px;font-weight:600}
+.reasons button[aria-pressed=true]{border-color:#b5432b;background:#fde8e3;color:#b5432b}
+.danger{min-height:54px;border:0;border-radius:14px;background:#b5432b;color:#fff;font-weight:800;font-size:17px}.danger:disabled{opacity:.45;cursor:not-allowed}
+.done .linkbtn{background:none;color:#b5432b;font-weight:700;min-height:44px;font-size:16px;padding:0 12px}
+/* ---- v2 additions: search, order details, line add-ons/notes, bar ticket, close shift ---- */
+.actions{display:flex;gap:8px;flex-wrap:wrap;padding:0 16px 4px}
+.search{padding:8px 16px 0}
+.search input{width:100%;padding-left:40px;background:var(--card) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='18' height='18' fill='none' stroke='%237a6a5f' stroke-width='2'%3E%3Ccircle cx='8' cy='8' r='6'/%3E%3Cpath d='M13 13l4 4'/%3E%3C/svg%3E") no-repeat 14px 50%}
+.cats button.best{border-color:var(--acc);color:var(--acc)}
+.cats button.best[aria-pressed=true]{background:var(--acc);color:#fff;border-color:var(--acc)}
+.meta{display:grid;gap:10px;margin:4px 0 6px}
+.meta .row{display:grid;grid-template-columns:auto minmax(0,1fr);gap:10px;align-items:center}
+.ono{font-weight:800;font-size:20px;background:var(--ink);color:var(--bg);border-radius:12px;padding:8px 12px;white-space:nowrap}
+.seg{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.seg button{min-height:46px;border:2px solid var(--line);background:var(--card);border-radius:12px;font-weight:700}
+.seg button[aria-pressed=true]{border-color:var(--ink);background:var(--ink);color:var(--bg)}
+.lines li{grid-template-columns:minmax(0,1fr) auto auto;row-gap:6px}
+.lines .extras{grid-column:1/-1;display:flex;flex-wrap:wrap;gap:6px;align-items:center}
+.chip{display:inline-flex;align-items:center;gap:4px;border-radius:999px;padding:3px 10px;font-size:13px;font-weight:600;background:var(--acc-soft);color:var(--acc)}
+.chip.note{background:var(--panel);color:var(--ink);border:1px solid var(--line)}
+.mini{min-height:36px;padding:0 12px;border:1px dashed var(--line);background:none;border-radius:10px;font-size:14px;font-weight:700;color:var(--muted)}
+.mini[aria-expanded=true]{border-style:solid;border-color:var(--acc);color:var(--acc)}
+.picker{grid-column:1/-1;display:grid;gap:8px;background:var(--card);border:1px solid var(--line);border-radius:12px;padding:10px}
+.picker .opts{display:flex;flex-wrap:wrap;gap:6px}
+.picker .opts button{min-height:40px;padding:0 12px;border:1px solid var(--line);background:var(--bg);border-radius:10px;font-weight:600;font-size:14px}
+.picker .opts button[aria-pressed=true]{border-color:var(--acc);background:var(--acc-soft);color:var(--acc)}
+.picker input{min-height:42px}
+.tw{position:relative;display:grid}
+.minus{position:absolute;right:10px;bottom:10px;width:44px;height:44px;border-radius:50%;border:0;background:var(--ink);color:var(--bg);font-size:24px;font-weight:800;line-height:1;display:grid;place-items:center;box-shadow:0 2px 8px rgb(0 0 0/.2)}
+.picker .hint{font-size:13px;font-weight:600;color:var(--acc)}
+.ticketcard{width:100%;max-width:360px;text-align:left;background:var(--panel);border:1px dashed var(--line);border-radius:14px;padding:12px 14px;font-size:14px}
+.ticketcard b{display:block;font-size:12px;color:var(--muted);margin-bottom:6px;font-weight:700}
+.ticketcard pre{margin:0;font:600 14px/1.45 Outfit,system-ui,sans-serif;white-space:pre-wrap}
+.done{overflow-y:auto;justify-content:flex-start;padding-top:48px}
+.shift{display:grid;gap:12px;max-width:560px;width:100%;margin:0 auto}
+.shift .box{background:var(--panel);border-radius:14px;padding:12px 14px;display:grid;gap:6px}
+.shift .kv{display:flex;justify-content:space-between;gap:10px;font-size:15px}.shift .kv b{white-space:nowrap}
+.shift .kv.big{font-size:18px;font-weight:800}
+.denoms{display:grid;gap:8px}
+.denom{display:grid;grid-template-columns:72px minmax(0,1fr) 96px;gap:10px;align-items:center}
+.denom span:first-child{font-weight:800}.denom span:last-child{text-align:right;font-weight:700;white-space:nowrap}
+.denom input{min-height:44px;text-align:center}
+.diff{border-radius:14px;padding:14px;display:flex;justify-content:space-between;align-items:center;font-weight:700}
+.diff b{font-size:26px;white-space:nowrap}
+.diff.ok{background:var(--cash-soft);color:var(--cash)}.diff.short{background:#fde8e3;color:#b5432b}.diff.over{background:#fff4dc;color:#9a6200}
+.sent{background:var(--cash-soft);color:var(--cash);border-radius:12px;padding:10px 12px;font-weight:600;font-size:14px;white-space:pre-wrap}
+.demo{margin:2px 16px 0;font-size:13px;color:var(--muted)}
+</style>
+</head>
+<body>
+<div class="app">
+  <main>
+    <header>
+      <h1>New order</h1>
+      <span class="who" id="who">Loading…</span>
+    </header>
+    <div class="actions">
+      <button class="avail" id="recentBtn" hidden>Today's sales</button>
+      <button class="avail" id="availBtn" aria-pressed="false" hidden>Sold out items</button>
+      <button class="avail" id="shiftBtn" hidden>Close shift</button>
+    </div>
+    <p class="demo"><span id="outNote" style="color:#b5432b;font-weight:600"></span></p>
+    <div class="managebar" id="manageBar" hidden>Tap an item to mark it <b>sold out</b> or <b>available</b>. Sold-out marks reset automatically tomorrow.</div>
+    <div class="search"><input id="q" type="search" placeholder="Search the menu (e.g. matcha)" aria-label="Search the menu"></div>
+    <nav class="cats" id="cats" aria-label="Menu categories"></nav>
+    <div class="grid" id="grid"><div class="state"><b>Loading the menu…</b>One moment.</div></div>
+  </main>
+
+  <aside class="ticket" id="ticket" aria-label="Current order">
+    <button class="bar empty" id="bar" aria-expanded="false">
+      <span class="cnt" id="cnt">0 items</span>
+      <span class="chev" id="chev">Tap items to start</span>
+      <span class="tot" id="tot">PHP 0</span>
+    </button>
+    <div class="body">
+      <div class="meta">
+        <div class="row"><span class="ono">New</span><input id="cname" placeholder="Customer name (optional)" aria-label="Customer name" autocomplete="off"></div>
+        <div class="seg" role="group" aria-label="Order type">
+          <button type="button" id="dineIn" aria-pressed="true">Dine-in</button>
+          <button type="button" id="takeOut" aria-pressed="false">Take-out</button>
+        </div>
+      </div>
+      <ul class="lines" id="lines"></ul>
+
+      <h2>Payment</h2>
+      <div class="pay" role="group" aria-label="Payment method">
+        <button class="c" id="payCash" aria-pressed="false">Cash</button>
+        <button class="g" id="payGc" aria-pressed="false">GCash</button>
+        <button class="s" id="paySplit" aria-pressed="false">Split</button>
+      </div>
+      <div class="extra" id="splitBox" hidden>
+        <label>GCash part (PHP)<input id="gcAmt" type="number" inputmode="numeric" min="0" placeholder="Amount paid by GCash"></label>
+        <div class="part" id="cashPart"></div>
+      </div>
+      <div class="extra" id="cashBox" hidden>
+        <label for="tendered" id="cashLabel">Customer paid (PHP)</label>
+        <div class="quick" id="quick" role="group" aria-label="Quick cash amounts"></div>
+        <input id="tendered" type="number" inputmode="numeric" min="0" placeholder="Or type the cash amount" aria-label="Cash received in pesos">
+        <div class="change" id="change" hidden></div>
+      </div>
+      <div class="extra" id="gcBox" hidden>
+        <input type="file" id="photo" accept="image/*" hidden>
+        <button type="button" class="snap" id="snap">Add GCash receipt photo (required)</button>
+        <div class="thumb" id="thumb" hidden><img id="thumbImg" alt="GCash receipt photo"><div><b>Receipt photo added</b><button type="button" id="retake">Retake photo</button></div></div>
+        <label>GCash Ref No. (optional: the bot reads it from the photo)<input id="gcRef" inputmode="numeric" maxlength="16" placeholder="Leave blank, or type the 13 digits" autocomplete="off"></label>
+      </div>
+
+      <div class="sum">
+        <span>Items</span><span id="sItems">0</span>
+        <span class="big">Total</span><span class="big" id="sTot">PHP 0</span>
+      </div>
+      <button class="go" id="go" disabled>Record sale</button>
+      <div class="err" id="err" role="alert"></div>
+      <button class="clear" id="clear">Clear order</button>
+    </div>
+  </aside>
+</div>
+
+<div class="done" id="done" role="dialog" aria-modal="true" aria-labelledby="doneMsg">
+  <div class="ok"><svg width="44" height="44" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg></div>
+  <div class="msg" id="doneMsg"></div>
+  <div class="ref" id="doneRef"></div>
+  <div class="meta" id="doneMeta"></div>
+  <div class="ticketcard" id="barCard" hidden><b>Sent to the Bar group</b><pre id="barTicket"></pre></div>
+  <button id="next">Next order</button>
+  <button class="linkbtn" id="undoSale">Void this sale</button>
+</div>
+
+<div class="sheet" id="recent" hidden role="dialog" aria-modal="true" aria-labelledby="recentTitle">
+  <div class="sheethead"><h2 id="recentTitle">Today's sales</h2><button class="avail" id="recentClose">Close</button></div>
+  <div class="rlist" id="recentList"></div>
+</div>
+
+<div class="sheet modal" id="voidBox" hidden role="dialog" aria-modal="true" aria-labelledby="voidTitle">
+  <h2 id="voidTitle">Void this sale?</h2>
+  <p class="vinfo" id="voidInfo"></p>
+  <div class="reasons" id="reasons" role="group" aria-label="Reason for the void"></div>
+  <input id="voidOther" placeholder="Type the reason" hidden aria-label="Other reason">
+  <p class="vnote">The sale stays in the records, marked as voided. GCash refunds are done manually.</p>
+  <button class="danger" id="voidGo" disabled>Void sale</button>
+  <button class="clear" id="voidCancel">Keep the sale</button>
+</div>
+
+<div class="sheet" id="shift" hidden role="dialog" aria-modal="true" aria-labelledby="shiftTitle">
+  <div class="sheethead"><h2 id="shiftTitle">Close shift: cash count</h2><button class="avail" id="shiftClose">Close</button></div>
+  <div class="shift">
+    <div class="box">
+      <label>Opening cash float (PHP)<input id="float" type="number" inputmode="numeric" value="1000" min="0"></label>
+      <div class="kv"><span>Cash sales today</span><b id="shCash">PHP 0</b></div>
+      <div class="kv"><span>GCash sales today (not in the drawer)</span><b id="shGc">PHP 0</b></div>
+      <div class="kv big"><span>Expected in the drawer</span><b id="shExp">PHP 0</b></div>
+    </div>
+    <h2 style="margin:4px 0 0">Count the drawer</h2>
+    <div class="denoms" id="denoms"></div>
+    <div class="kv big" style="display:flex;justify-content:space-between"><span>Counted</span><b id="shCount">PHP 0</b></div>
+    <div class="diff ok" id="shDiff"><span>Difference</span><b>PHP 0</b></div>
+    <button class="go" id="shSend">Submit count to owners</button>
+    <div class="sent" id="shSent" hidden></div>
+  </div>
+</div>
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+<script>
+{
+// ================= SETTINGS: change only this line =================
+// Production URL of the Webhook node in "POS 04 – POS API" (Webhook node → Production URL).
+const API_URL = 'https://dailydroops.app.n8n.cloud/webhook/pos';
+// ===================================================================
+const FOOD_CATS = ['Pasta', 'Rice Meal', 'Snacks'];
+const NOTE_CHIPS = { drink: ['Less ice', 'No ice', 'Less sugar', 'No sugar', 'Extra hot', 'Extra shot'], food: ['No onion', 'Spicy', 'Extra sauce', 'Well done'] };
+const REASONS = ['Wrong item', 'Customer cancelled', 'Duplicate sale', 'Wrong payment method', 'Other'];
+const DENOMS = [1000, 500, 200, 100, 50, 20, 'Coins'];
+
+const tg = window.Telegram && window.Telegram.WebApp;
+const initData = tg ? tg.initData : '';
+if (tg) { tg.ready(); tg.expand(); }
+
+const $ = id => document.getElementById(id);
+const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const peso = n => 'PHP ' + Number(n).toLocaleString('en-US');
+const money = n => Math.round(n * 100) / 100;
+const label = m => `${m.name}${['Regular', 'Add-on'].includes(m.v) ? '' : ` (${m.v})`}`;
+const isAddon = m => /Add-ons$/.test(m.cat);
+const kindOf = m => FOOD_CATS.includes(m.cat) ? 'food' : 'drink';
+
+let MENU_ALL = [], MENU = [], byId = new Map(), ADDONS = { drink: [], food: [] }, BEST = [];
+let cats = [], cat = '', query = '';
+let cart = [], lineSeq = 0, openPicker = null; // cart line: {k, id, q, note, add: [addonIds]}
+let otype = 'DINE_IN', pay = '', photo = '', busy = false, manage = false, orderId = '';
+let lastSale = null, voidTarget = '', voidReason = '', todayTotals = { cash: 0, gcash: 0 };
+
+// ---------- talking to n8n (one request per action) ----------
+async function api(action, extra = {}) {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 30000);
+  try {
+    const res = await fetch(API_URL, { method: 'POST', body: new URLSearchParams({ data: JSON.stringify({ action, initData, ...extra }) }), signal: ctrl.signal });
+    let json = {};
+    try { json = await res.json(); } catch (e) { throw new Error(`n8n answered with HTTP ${res.status} but no data.`); }
+    if (!json.ok) throw new Error(json.error || json.message || `Request failed (HTTP ${res.status}).`);
+    return json;
+  } catch (e) { if (e.name === 'AbortError') throw new Error('The connection timed out.'); throw e; }
+  finally { clearTimeout(timer); }
+}
+
+// ---------- menu ----------
+function showState(title, text, retry) {
+  $('grid').innerHTML = `<div class="state"><b>${esc(title)}</b>${esc(text)}${retry ? '<br><button id="retry">Try again</button>' : ''}</div>`;
+  if (retry) $('retry').addEventListener('click', loadMenu);
+}
+function applyMenu(r) {
+  MENU_ALL = (r.menu || []).map(m => ({ id: m.item_id, cat: m.category, name: m.item_name, v: m.variant, p: Number(m.price_php), out: !!m.sold_out }));
+  byId = new Map(MENU_ALL.map(m => [m.id, m]));
+  MENU = MENU_ALL.filter(m => !isAddon(m));
+  ADDONS = { drink: MENU_ALL.filter(m => m.cat === 'Drink Add-ons' && !m.out), food: MENU_ALL.filter(m => m.cat === 'Food Add-ons' && !m.out) };
+  BEST = (r.best || []).filter(id => byId.has(id) && !isAddon(byId.get(id)));
+  cats = [...(BEST.length ? ['Best sellers'] : []), ...new Set(MENU.map(m => m.cat)), 'All'];
+  if (!cats.includes(cat)) cat = cats[0];
+  cart = cart.filter(l => byId.has(l.id) && !byId.get(l.id).out);
+  if (r.staff) $('who').textContent = `Staff: ${r.staff.name}`;
+  for (const id of ['recentBtn', 'availBtn', 'shiftBtn']) $(id).hidden = false;
+  renderCats(); renderGrid(); renderTicket();
+}
+async function loadMenu() {
+  if (!initData) return showState('Open this from the bot', 'This screen works only inside Telegram. Open the bot and tap the POS button.', false);
+  showState('Loading the menu…', 'One moment.', false);
+  try { applyMenu(await api('menu')); } catch (e) { showState('Could not load the menu', e.message, true); }
+}
+function renderCats() {
+  $('cats').innerHTML = cats.map(c => `<button class="${c === 'Best sellers' ? 'best' : ''}" aria-pressed="${!query && c === cat}" data-c="${esc(c)}">${esc(c)}</button>`).join('');
+}
+function visible() {
+  const q = query.trim().toLowerCase();
+  if (q) return MENU.filter(m => `${m.name} ${m.cat} ${m.v}`.toLowerCase().includes(q));
+  if (cat === 'Best sellers') return BEST.map(id => byId.get(id)).filter(Boolean);
+  return MENU.filter(m => cat === 'All' || m.cat === cat);
+}
+function qtyOf(id) { return cart.filter(l => l.id === id).reduce((s, l) => s + l.q, 0); }
+function renderGrid() {
+  if (!MENU.length) return;
+  const list = visible();
+  $('grid').innerHTML = list.length ? list.map(m => {
+    const q = qtyOf(m.id);
+    return `<div class="tw"><button class="tile${q ? ' on' : ''}${m.out ? ' out' : ''}${manage ? ' manage' : ''}" data-id="${esc(m.id)}" aria-label="${esc(manage ? (m.out ? 'Mark available: ' : 'Mark sold out: ') + label(m) : m.out ? label(m) + ' is sold out today' : 'Add ' + label(m) + ', ' + q + ' in order')}">
+      ${q && !manage ? `<span class="badge">${q}</span>` : ''}
+      ${manage ? `<span class="sw" aria-hidden="true">${m.out ? 'Sold out' : 'Available'}</span>` : m.out ? '<span class="so">Sold out today</span>' : ''}
+      <span class="n">${esc(m.name)}</span><span class="v">${esc(m.v)}${query ? ' · ' + esc(m.cat) : ''}</span><span class="p">${peso(m.p)}</span></button>${q && !manage ? `<button class="minus" data-minus="${esc(m.id)}" aria-label="Remove one ${esc(label(m))}">−</button>` : ''}</div>`;
+  }).join('') : `<div class="state"><b>No match</b>Nothing on the menu matches "${esc(query)}".</div>`;
+  $('manageBar').hidden = !manage;
+  $('availBtn').textContent = manage ? 'Done' : 'Sold out items';
+  $('availBtn').setAttribute('aria-pressed', manage);
+  const n = MENU_ALL.filter(m => m.out).length;
+  $('outNote').textContent = n ? `${n} item${n > 1 ? 's' : ''} sold out today.` : '';
+}
+
+// ---------- order lines with add-ons and notes ----------
+const unitPrice = l => byId.get(l.id).p + l.add.reduce((s, a) => s + (byId.get(a) ? byId.get(a).p : 0), 0);
+function total() { return money(cart.reduce((s, l) => s + l.q * unitPrice(l), 0)); }
+function count() { return cart.reduce((s, l) => s + l.q, 0); }
+function changed() { orderId = ''; $('err').textContent = ''; }
+function addItem(id) {
+  const plain = cart.find(l => l.id === id && !l.add.length && !l.note);
+  if (plain) plain.q++; else cart.push({ k: ++lineSeq, id, q: 1, note: '', add: [] });
+  changed();
+}
+function removeOne(id) {
+  const lines = cart.filter(l => l.id === id); if (!lines.length) return;
+  const l = lines.find(x => !x.add.length && !x.note) || lines.at(-1);
+  l.q--; if (l.q <= 0) cart = cart.filter(x => x !== l);
+  changed();
+}
+// Customizing a line with 2+ of the same item splits ONE off, so only that customer's item changes.
+function forOne(l) {
+  if (l.q <= 1) return l;
+  l.q--;
+  const one = { k: ++lineSeq, id: l.id, q: 1, note: l.note, add: [...l.add] };
+  cart.splice(cart.indexOf(l) + 1, 0, one);
+  if (openPicker && openPicker.k === l.k) openPicker = { k: one.k, type: openPicker.type };
+  toast(`Split off 1 ${byId.get(l.id).name} for this change`);
+  return one;
+}
+function renderLines() {
+  $('lines').innerHTML = cart.length ? cart.map(l => {
+    const m = byId.get(l.id), kind = kindOf(m), op = openPicker && openPicker.k === l.k ? openPicker.type : '';
+    const hint = l.q > 1 ? `<span class="hint">Applies to 1 of the ${l.q}. The others stay plain.</span>` : '';
+    const picker = op === 'add'
+      ? `<div class="picker">${hint}<div class="opts">${ADDONS[kind].length ? ADDONS[kind].map(a => `<button type="button" data-addon="${l.k}:${esc(a.id)}" aria-pressed="${l.add.includes(a.id)}">${esc(a.name)} +${a.p}</button>`).join('') : '<span class="hint">No add-ons available.</span>'}</div></div>`
+      : op === 'note'
+      ? `<div class="picker">${hint}<div class="opts">${NOTE_CHIPS[kind].map(n => `<button type="button" data-chip="${l.k}:${esc(n)}" aria-pressed="${l.note.split(', ').includes(n)}">${esc(n)}</button>`).join('')}</div>
+         <input data-note="${l.k}" value="${esc(l.note)}" placeholder="Type a note for the bar" aria-label="Note for ${esc(m.name)}" maxlength="80"></div>` : '';
+    return `<li>
+      <div><div class="nm">${esc(label(m))}</div><div class="sub">${peso(unitPrice(l))} each</div></div>
+      <div class="step"><button data-dec="${l.k}" aria-label="One less">−</button><span>${l.q}</span><button data-inc="${l.k}" aria-label="One more">+</button></div>
+      <div class="amt">${peso(l.q * unitPrice(l))}</div>
+      <div class="extras">
+        ${l.add.map(a => `<span class="chip">+ ${esc(byId.get(a) ? byId.get(a).name : a)}</span>`).join('')}
+        ${l.note ? `<span class="chip note">${esc(l.note)}</span>` : ''}
+        <button type="button" class="mini" data-open="${l.k}:add" aria-expanded="${op === 'add'}">+ Add-on</button>
+        <button type="button" class="mini" data-open="${l.k}:note" aria-expanded="${op === 'note'}">Note</button>
+      </div>${picker}</li>`;
+  }).join('') : '<li class="empty">Tap items on the menu to add them.</li>';
+}
+
+// ---------- payment and calculator ----------
+function gcAmt() { return money(parseFloat($('gcAmt').value) || 0); }
+function refNo() { return $('gcRef').value.replace(/\D/g, ''); }
+function cashDue() { return pay === 'SPLIT' ? money(total() - gcAmt()) : total(); }
+function tendered() { return parseFloat($('tendered').value) || 0; }
+function problem() {
+  const t = total();
+  if (!count()) return 'Add items first';
+  if (!pay) return 'Choose Cash, GCash or Split';
+  if (pay === 'SPLIT' && !(gcAmt() > 0 && gcAmt() < t)) return 'Enter the GCash part';
+  if (pay !== 'CASH' && !photo) return 'Add the GCash receipt photo';
+  if (pay !== 'CASH' && refNo() && !/^\d{13}$/.test(refNo())) return 'Ref No. must be 13 digits (or leave it blank)';
+  if (pay !== 'GCASH' && tendered() > 0 && tendered() < cashDue()) return `Cash is short by ${peso(cashDue() - tendered())}`;
+  return '';
+}
+function cashOptions(t) {
+  if (!(t > 0)) return [];
+  const up = n => Math.ceil(t / n) * n;
+  return [...new Set([t, up(20), up(50), up(100), up(500), 1000].filter(v => v >= t))].sort((a, b) => a - b).slice(0, 5);
+}
+function renderTicket() {
+  renderLines();
+  const t = total(), c = count(), open = $('ticket').classList.contains('open'), wide = matchMedia('(min-width:820px)').matches;
+  $('cnt').textContent = c + (c === 1 ? ' item' : ' items');
+  $('bar').classList.toggle('empty', !c && !open);
+  $('chev').textContent = wide ? (c ? 'Current order' : 'No items yet') : open ? '◀ Back to menu' : c ? 'Review & pay ▶' : 'Tap items to start';
+  $('tot').textContent = peso(t); $('sTot').textContent = peso(t); $('sItems').textContent = c;
+  const due = cashDue(), v = tendered();
+  $('cashPart').innerHTML = pay === 'SPLIT' && gcAmt() > 0 && gcAmt() < t ? `Cash part: <b>${peso(due)}</b>` : '';
+  $('cashLabel').textContent = pay === 'SPLIT' ? 'Cash received for the cash part (PHP)' : 'Customer paid (PHP)';
+  $('quick').innerHTML = cashOptions(due).map(x => `<button type="button" data-cash="${x}" aria-pressed="${v === x}">${x === due ? 'Exact' : '₱' + x.toLocaleString('en-US')}</button>`).join('');
+  const box = $('change');
+  box.hidden = !(v > 0 && due > 0);
+  box.className = 'change ' + (v >= due ? 'ok' : 'short');
+  box.innerHTML = v >= due ? `<span>Change</span><b>${peso(money(v - due))}</b>` : `<span>Short by</span><b>${peso(money(due - v))}</b>`;
+  const pr = problem();
+  $('go').disabled = busy || !!pr;
+  $('go').textContent = busy ? 'Saving…' : pr || `Record sale · ${peso(t)}`;
+}
+function setPay(p) {
+  pay = p; changed();
+  for (const [id, v] of [['payCash', 'CASH'], ['payGc', 'GCASH'], ['paySplit', 'SPLIT']]) $(id).setAttribute('aria-pressed', p === v);
+  $('cashBox').hidden = !(p === 'CASH' || p === 'SPLIT');
+  $('gcBox').hidden = !(p === 'GCASH' || p === 'SPLIT');
+  $('splitBox').hidden = p !== 'SPLIT';
+  renderTicket();
+}
+function setType(t) { otype = t; changed(); $('dineIn').setAttribute('aria-pressed', t === 'DINE_IN'); $('takeOut').setAttribute('aria-pressed', t === 'TAKE_OUT'); }
+function toast(t) { const e = $('toast'); e.textContent = t; e.classList.add('show'); clearTimeout(e._t); e._t = setTimeout(() => e.classList.remove('show'), 1600); }
+function shrink(file) {
+  return new Promise((resolve, reject) => {
+    const url = URL.createObjectURL(file), img = new Image();
+    img.onload = () => { const k = Math.min(1, 1280 / Math.max(img.width, img.height)); const c = document.createElement('canvas');
+      c.width = Math.round(img.width * k); c.height = Math.round(img.height * k); c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+      URL.revokeObjectURL(url); resolve(c.toDataURL('image/jpeg', 0.72).split(',')[1]); };
+    img.onerror = () => { URL.revokeObjectURL(url); reject(new Error('unreadable')); };
+    img.src = url;
+  });
+}
+function newOrderId() {
+  const d = new Date(), p = n => String(n).padStart(2, '0');
+  return `SO-${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}-${Math.random().toString(36).slice(2, 6).toUpperCase().padEnd(4, 'X')}`;
+}
+
+// ---------- record the sale (same order ID on retry, so never saved twice) ----------
+async function record() {
+  if (busy || problem()) return;
+  if (!orderId) orderId = newOrderId();
+  busy = true; $('err').textContent = ''; renderTicket();
+  try {
+    const r = await api('sale', {
+      order_id: orderId,
+      customer_name: $('cname').value.trim().slice(0, 40),
+      order_type: otype,
+      items: cart.map(l => ({ item_id: l.id, qty: l.q, addons: l.add, note: l.note })),
+      payment_method: pay,
+      gcash_amount: pay === 'SPLIT' ? gcAmt() : '',
+      gcash_ref: pay !== 'CASH' ? refNo() : '',
+      cash_received: pay !== 'GCASH' ? (tendered() || '') : '',
+      receipt_photo: pay !== 'CASH' ? photo : '',
+    });
+    const due = cashDue(), v = tendered();
+    lastSale = { order_id: r.order_id, summary: `#${r.order_no} · ${count()} items · ${peso(r.total)}` };
+    $('doneMsg').textContent = r.message;
+    $('doneRef').textContent = `#${r.order_no}${r.customer_name ? ' · ' + r.customer_name : ''} · ${r.order_id}`;
+    $('doneMeta').textContent = (r.receipt_ref ? `Receipt ${r.receipt_ref} saved · ` : '') + peso(r.total) +
+      (pay === 'SPLIT' ? ` · GCash ${peso(gcAmt())} + cash ${peso(due)}` : '') +
+      (pay !== 'CASH' ? ' · GCash to be verified by the owner' : '') +
+      (pay !== 'GCASH' && v >= due ? ` · change ${peso(money(v - due))}` : '');
+    $('barTicket').textContent = r.bar_ticket || '';
+    $('barCard').hidden = !r.bar_ticket;
+    $('undoSale').textContent = 'Void this sale'; $('undoSale').disabled = false;
+    $('done').classList.add('show'); $('next').focus();
+    if (tg && tg.HapticFeedback) tg.HapticFeedback.notificationOccurred('success');
+  } catch (e) {
+    $('err').textContent = 'NOT saved: ' + e.message + ' Tap Record sale to try again.';
+    if (/sold out|not on the menu/i.test(e.message)) loadMenu();
+  } finally { busy = false; renderTicket(); }
+}
+function reset() {
+  cart = []; openPicker = null; orderId = ''; $('cname').value = ''; setType('DINE_IN');
+  $('tendered').value = ''; $('gcRef').value = ''; $('gcAmt').value = ''; $('err').textContent = '';
+  photo = ''; $('thumb').hidden = true; $('snap').hidden = false; setPay('');
+  $('done').classList.remove('show'); $('ticket').classList.remove('open'); $('bar').setAttribute('aria-expanded', 'false');
+  renderGrid(); renderTicket();
+}
+
+// ---------- sold out ----------
+async function toggleOut(m) {
+  if (busy) return;
+  busy = true; toast('Saving…');
+  try {
+    applyMenu(await api('availability', { item_id: m.id, sold_out: !m.out }));
+    const now = byId.get(m.id);
+    toast(now && now.out ? `${label(m)} sold out for today` : `${label(m)} available again`);
+  } catch (e) { toast('Not saved: ' + e.message); }
+  finally { busy = false; renderTicket(); }
+}
+
+// ---------- today's sales + void ----------
+async function loadRecent() {
+  const r = await api('recent');
+  todayTotals = { cash: Number(r.cash_today || 0), gcash: Number(r.gcash_today || 0) };
+  return r.sales || [];
+}
+async function openRecent() {
+  $('recent').hidden = false;
+  $('recentList').innerHTML = '<div class="state"><b>Loading today\'s sales…</b></div>';
+  try {
+    const list = await loadRecent();
+    $('recentList').innerHTML = list.length ? list.map(s => `<div class="r${s.voided ? ' voided' : ''}">
+      <div><div class="t">#${esc(s.order_no || '?')}${s.customer_name ? ' ' + esc(s.customer_name) : ''} · ${esc(s.time)} · ${peso(s.total)} · ${esc(s.method)}</div><div class="sub">${esc(s.order_id)}${s.receipt_ref ? ' · ' + esc(s.receipt_ref) : ''} · ${esc(s.staff_id)}</div></div>
+      ${s.voided ? '<span class="tagv">VOIDED</span>' : `<button class="vbtn" data-void="${esc(s.order_id)}" data-sum="${esc('#' + (s.order_no || '?') + ' · ' + s.items + ' · ' + peso(s.total))}">Void</button>`}
+      <div class="i">${esc(s.items)}</div></div>`).join('') : '<div class="state"><b>No sales yet today</b></div>';
+  } catch (e) { $('recentList').innerHTML = `<div class="state"><b>Could not load sales</b>${esc(e.message)}</div>`; }
+}
+function askVoid(id, summary) {
+  voidTarget = id; voidReason = '';
+  $('voidInfo').textContent = summary;
+  $('reasons').innerHTML = REASONS.map(r => `<button type="button" data-r="${esc(r)}" aria-pressed="false">${esc(r)}</button>`).join('');
+  $('voidOther').value = ''; $('voidOther').hidden = true; $('voidGo').disabled = true; $('voidGo').textContent = 'Void sale'; $('voidBox').hidden = false;
+}
+const reasonText = () => voidReason === 'Other' ? $('voidOther').value.trim() : voidReason;
+async function doVoid() {
+  const reason = reasonText(); if (!voidTarget || !reason) return;
+  $('voidGo').disabled = true; $('voidGo').textContent = 'Voiding…';
+  try {
+    const r = await api('void', { order_id: voidTarget, reason });
+    $('voidBox').hidden = true; toast(r.message || 'Sale voided');
+    if (lastSale && lastSale.order_id === voidTarget) { $('undoSale').textContent = 'Voided'; $('undoSale').disabled = true; }
+    if (!$('recent').hidden) openRecent();
+  } catch (e) { $('voidGo').disabled = false; $('voidGo').textContent = 'Void sale'; toast('Not voided: ' + e.message); }
+}
+
+// ---------- close shift ----------
+function denoms() { const o = {}; for (const d of DENOMS) o[d] = parseFloat($('dn-' + d).value) || 0; return o; }
+function renderShift() {
+  const ds = denoms(); let counted = 0;
+  for (const d of DENOMS) { const sub = d === 'Coins' ? ds[d] : ds[d] * d; counted += sub; $('ds-' + d).textContent = peso(sub); }
+  counted = money(counted);
+  const exp = money((parseFloat($('float').value) || 0) + todayTotals.cash);
+  $('shCash').textContent = peso(todayTotals.cash); $('shGc').textContent = peso(todayTotals.gcash); $('shExp').textContent = peso(exp); $('shCount').textContent = peso(counted);
+  const diff = money(counted - exp), box = $('shDiff');
+  box.className = 'diff ' + (diff === 0 ? 'ok' : diff < 0 ? 'short' : 'over');
+  box.innerHTML = `<span>${diff === 0 ? 'Balanced' : diff < 0 ? 'Short' : 'Over'}</span><b>${diff === 0 ? peso(0) : (diff < 0 ? '−' : '+') + peso(Math.abs(diff))}</b>`;
+  return { counted, ds };
+}
+async function openShift() {
+  $('shift').hidden = false; $('shSent').hidden = true; $('shSend').disabled = true; $('shSend').textContent = 'Loading today\'s sales…';
+  try { await loadRecent(); $('shSend').disabled = false; $('shSend').textContent = 'Submit count to owners'; }
+  catch (e) { $('shSend').textContent = 'Could not load sales'; toast(e.message); }
+  renderShift();
+}
+async function sendShift() {
+  const { counted, ds } = renderShift();
+  $('shSend').disabled = true; $('shSend').textContent = 'Sending…';
+  try {
+    const r = await api('shift', { opening_float: parseFloat($('float').value) || 0, counted_cash: counted, denominations: ds });
+    $('shSent').hidden = false; $('shSent').textContent = r.message;
+    $('shSend').textContent = 'Sent';
+  } catch (e) { $('shSend').disabled = false; $('shSend').textContent = 'Submit count to owners'; toast('Not sent: ' + e.message); }
+}
+$('denoms').innerHTML = DENOMS.map(d => `<div class="denom"><span>${d === 'Coins' ? 'Coins' : '₱' + d.toLocaleString('en-US')}</span>
+  <input id="dn-${d}" type="number" inputmode="numeric" min="0" placeholder="${d === 'Coins' ? 'total ₱' : 'pieces'}" aria-label="${d === 'Coins' ? 'Coins total in pesos' : 'Number of ₱' + d + ' bills'}"><span id="ds-${d}">PHP 0</span></div>`).join('');
+
+// ---------- events ----------
+$('cats').addEventListener('click', e => { const b = e.target.closest('[data-c]'); if (!b) return; cat = b.dataset.c; query = ''; $('q').value = ''; renderCats(); renderGrid(); });
+$('q').addEventListener('input', () => { query = $('q').value; renderCats(); renderGrid(); });
+$('grid').addEventListener('click', e => {
+  const mn = e.target.closest('[data-minus]');
+  if (mn) { const m = byId.get(mn.dataset.minus); removeOne(m.id); toast(`−1 ${label(m)}`); renderGrid(); renderTicket(); return; }
+  const b = e.target.closest('[data-id]'); if (!b) return;
+  const m = byId.get(b.dataset.id); if (!m) return;
+  if (manage) return toggleOut(m);
+  if (m.out) return toast(`${label(m)} is sold out today`);
+  addItem(m.id); toast(`+1 ${label(m)}`); renderGrid(); renderTicket();
+});
+$('availBtn').addEventListener('click', () => { manage = !manage; renderGrid(); });
+$('lines').addEventListener('click', e => {
+  const t = e.target.closest('[data-inc],[data-dec],[data-open],[data-addon],[data-chip]'); if (!t) return;
+  const ds = t.dataset;
+  if (ds.inc || ds.dec) { const l = cart.find(x => x.k == (ds.inc || ds.dec)); l.q += ds.inc ? 1 : -1; if (l.q <= 0) cart = cart.filter(x => x !== l); changed(); }
+  if (ds.open) { const [k, type] = ds.open.split(':'); openPicker = openPicker && openPicker.k == k && openPicker.type === type ? null : { k: Number(k), type }; }
+  if (ds.addon) { const i = ds.addon.indexOf(':'), k = ds.addon.slice(0, i), a = ds.addon.slice(i + 1); const l = forOne(cart.find(x => x.k == k));
+    l.add = l.add.includes(a) ? l.add.filter(x => x !== a) : [...l.add, a]; changed(); }
+  if (ds.chip) { const i = ds.chip.indexOf(':'), k = ds.chip.slice(0, i), n = ds.chip.slice(i + 1); const l = forOne(cart.find(x => x.k == k));
+    const set = l.note ? l.note.split(', ') : []; l.note = (set.includes(n) ? set.filter(x => x !== n) : [...set, n]).join(', '); changed(); }
+  renderGrid(); renderTicket();
+});
+$('lines').addEventListener('change', e => {
+  const i = e.target.closest('[data-note]'); if (!i) return;
+  const v = i.value.trim().slice(0, 80), base = cart.find(x => x.k == i.dataset.note); if (!base || v === base.note) return;
+  const l = forOne(base); l.note = v; changed(); renderGrid(); renderTicket();
+});
+$('bar').addEventListener('click', () => {
+  if (matchMedia('(min-width:820px)').matches) return;
+  if (!count() && !$('ticket').classList.contains('open')) return;
+  const o = $('ticket').classList.toggle('open'); $('bar').setAttribute('aria-expanded', o); renderTicket();
+});
+$('dineIn').addEventListener('click', () => setType('DINE_IN'));
+$('takeOut').addEventListener('click', () => setType('TAKE_OUT'));
+$('cname').addEventListener('input', changed);
+$('payCash').addEventListener('click', () => { if (!busy) setPay('CASH'); });
+$('payGc').addEventListener('click', () => { if (!busy) setPay('GCASH'); });
+$('paySplit').addEventListener('click', () => { if (!busy) setPay('SPLIT'); });
+$('tendered').addEventListener('input', renderTicket);
+$('gcAmt').addEventListener('input', () => { changed(); renderTicket(); });
+$('quick').addEventListener('click', e => { const b = e.target.closest('[data-cash]'); if (!b) return; $('tendered').value = b.dataset.cash; renderTicket(); });
+$('snap').addEventListener('click', () => $('photo').click());
+$('retake').addEventListener('click', () => $('photo').click());
+$('photo').addEventListener('change', async e => {
+  const f = e.target.files && e.target.files[0]; e.target.value = ''; if (!f) return;
+  toast('Preparing photo…');
+  try { photo = await shrink(f); changed(); $('thumbImg').src = 'data:image/jpeg;base64,' + photo; $('thumb').hidden = false; $('snap').hidden = true; toast('Receipt photo added'); }
+  catch (err) { photo = ''; toast('Could not read that photo. Try again.'); }
+  renderTicket();
+});
+$('go').addEventListener('click', record);
+$('gcRef').addEventListener('input', () => { changed(); renderTicket(); });
+$('clear').addEventListener('click', () => { if (count() && !busy) { cart = []; openPicker = null; changed(); renderGrid(); renderTicket(); toast('Order cleared'); } });
+$('next').addEventListener('click', reset);
+$('recentBtn').addEventListener('click', openRecent);
+$('recentClose').addEventListener('click', () => { $('recent').hidden = true; });
+$('recentList').addEventListener('click', e => { const b = e.target.closest('[data-void]'); if (b) askVoid(b.dataset.void, b.dataset.sum); });
+$('reasons').addEventListener('click', e => {
+  const b = e.target.closest('[data-r]'); if (!b) return; voidReason = b.dataset.r;
+  for (const x of $('reasons').children) x.setAttribute('aria-pressed', x === b);
+  $('voidOther').hidden = voidReason !== 'Other'; if (voidReason === 'Other') $('voidOther').focus();
+  $('voidGo').disabled = !reasonText();
+});
+$('voidOther').addEventListener('input', () => { $('voidGo').disabled = !reasonText(); });
+$('voidGo').addEventListener('click', doVoid);
+$('voidCancel').addEventListener('click', () => { $('voidBox').hidden = true; });
+$('undoSale').addEventListener('click', () => { if (lastSale) askVoid(lastSale.order_id, lastSale.summary); });
+$('shiftBtn').addEventListener('click', openShift);
+$('shiftClose').addEventListener('click', () => { $('shift').hidden = true; });
+$('shift').addEventListener('input', renderShift);
+$('shSend').addEventListener('click', sendShift);
+
+renderTicket();
+loadMenu();
+}
+</script>
+</body>
+</html>
