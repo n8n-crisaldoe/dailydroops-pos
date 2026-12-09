@@ -387,21 +387,31 @@ function visible() {
   return MENU.filter(m => cat === 'All' || m.cat === cat);
 }
 function qtyOf(id) { return cart.filter(l => l.id === id).reduce((s, l) => s + l.q, 0); }
-function renderGrid() {
-  if (!MENU.length) return;
-  const list = visible();
-  $('grid').innerHTML = list.length ? list.map(m => {
-    const q = qtyOf(m.id);
-    return `<div class="tw"><button class="tile${q ? ' on' : ''}${m.out ? ' out' : ''}${manage ? ' manage' : ''}" data-id="${esc(m.id)}" aria-label="${esc(manage ? (m.out ? 'Mark available: ' : 'Mark sold out: ') + label(m) : m.out ? label(m) + ' is sold out today' : 'Add ' + label(m) + ', ' + q + ' in order')}">
+function tileHTML(m) {
+  const q = qtyOf(m.id);
+  return `<div class="tw" data-tw="${esc(m.id)}"><button class="tile${q ? ' on' : ''}${m.out ? ' out' : ''}${manage ? ' manage' : ''}" data-id="${esc(m.id)}" aria-label="${esc(manage ? (m.out ? 'Mark available: ' : 'Mark sold out: ') + label(m) : m.out ? label(m) + ' is sold out today' : 'Add ' + label(m) + ', ' + q + ' in order')}">
       ${q && !manage ? `<span class="badge">${q}</span>` : ''}
       ${manage ? `<span class="sw" aria-hidden="true">${m.out ? 'Sold out' : 'Available'}</span>` : m.out ? '<span class="so">Sold out today</span>' : ''}
       <span class="n">${esc(m.name)}</span><span class="v">${esc(m.v)}${query ? ' · ' + esc(m.cat) : ''}</span><span class="p">${peso(m.p)}</span></button>${q && !manage ? `<button class="minus" data-minus="${esc(m.id)}" aria-label="Remove one ${esc(label(m))}">−</button>` : ''}</div>`;
-  }).join('') : `<div class="state"><b>No match</b>Nothing on the menu matches "${esc(query)}".</div>`;
+}
+function renderOutNote() {
+  const n = MENU_ALL.filter(m => m.out).length;
+  $('outNote').textContent = n ? `${n} item${n > 1 ? 's' : ''} sold out today.` : '';
+}
+function renderGrid() {
+  if (!MENU.length) return;
+  const list = visible();
+  $('grid').innerHTML = list.length ? list.map(tileHTML).join('') : `<div class="state"><b>No match</b>Nothing on the menu matches "${esc(query)}".</div>`;
   $('manageBar').hidden = !manage;
   $('availBtn').textContent = manage ? 'Done' : 'Sold out items';
   $('availBtn').setAttribute('aria-pressed', manage);
-  const n = MENU_ALL.filter(m => m.out).length;
-  $('outNote').textContent = n ? `${n} item${n > 1 ? 's' : ''} sold out today.` : '';
+  renderOutNote();
+}
+// Redraw only the one tile that changed (much lighter on older phones than redrawing the whole menu).
+function updateTile(id) {
+  const m = byId.get(id), el = [...$('grid').querySelectorAll('[data-tw]')].find(x => x.dataset.tw === id);
+  if (!m || !el) return renderGrid();
+  el.outerHTML = tileHTML(m); renderOutNote();
 }
 
 // ---------- order lines with add-ons and notes ----------
@@ -473,8 +483,8 @@ function cashOptions(t) {
   return [...new Set([t, up(20), up(50), up(100), up(500), 1000].filter(v => v >= t))].sort((a, b) => a - b).slice(0, 5);
 }
 function renderTicket() {
-  renderLines();
   const t = total(), c = count(), open = $('ticket').classList.contains('open'), wide = matchMedia('(min-width:820px)').matches;
+  if (open || wide) renderLines();
   $('cnt').textContent = c + (c === 1 ? ' item' : ' items');
   $('bar').classList.toggle('empty', !c && !open);
   $('chev').textContent = wide ? (c ? 'Current order' : 'No items yet') : open ? '◀ Back to menu' : c ? 'Review & pay ▶' : 'Tap items to start';
@@ -613,15 +623,21 @@ function reset() {
 }
 
 // ---------- sold out ----------
+// Changes on screen at once; saved in the background. If saving fails, the mark is put back.
 async function toggleOut(m) {
-  if (busy) return;
-  busy = true; toast('Saving…');
-  try {
-    applyMenu(await api('availability', { item_id: m.id, sold_out: !m.out }));
-    const now = byId.get(m.id);
-    toast(now && now.out ? `${label(m)} sold out for today` : `${label(m)} available again`);
-  } catch (e) { toast('Not saved: ' + e.message); }
-  finally { busy = false; renderTicket(); }
+  const item = byId.get(m.id); if (!item) return;
+  const want = !item.out;
+  item.out = want;
+  ADDONS = { drink: MENU_ALL.filter(x => x.cat === 'Drink Add-ons' && !x.out), food: MENU_ALL.filter(x => x.cat === 'Food Add-ons' && !x.out) };
+  if (want) cart = cart.filter(l => l.id !== m.id);
+  updateTile(m.id); if (want) renderTicket();
+  toast(want ? `${label(m)} sold out for today` : `${label(m)} available again`);
+  try { await api('availability', { item_id: m.id, sold_out: want }); }
+  catch (e) {
+    item.out = !want;
+    ADDONS = { drink: MENU_ALL.filter(x => x.cat === 'Drink Add-ons' && !x.out), food: MENU_ALL.filter(x => x.cat === 'Food Add-ons' && !x.out) };
+    updateTile(m.id); toast('Not saved: ' + e.message);
+  }
 }
 
 // ---------- today's sales + void ----------
@@ -715,12 +731,12 @@ $('cats').addEventListener('click', e => { const b = e.target.closest('[data-c]'
 $('q').addEventListener('input', () => { query = $('q').value; renderCats(); renderGrid(); });
 $('grid').addEventListener('click', e => {
   const mn = e.target.closest('[data-minus]');
-  if (mn) { const m = byId.get(mn.dataset.minus); removeOne(m.id); toast(`−1 ${label(m)}`); renderGrid(); renderTicket(); return; }
+  if (mn) { const m = byId.get(mn.dataset.minus); removeOne(m.id); toast(`−1 ${label(m)}`); updateTile(m.id); renderTicket(); return; }
   const b = e.target.closest('[data-id]'); if (!b) return;
   const m = byId.get(b.dataset.id); if (!m) return;
   if (manage) return toggleOut(m);
   if (m.out) return toast(`${label(m)} is sold out today`);
-  addItem(m.id); toast(`+1 ${label(m)}`); renderGrid(); renderTicket();
+  addItem(m.id); toast(`+1 ${label(m)}`); updateTile(m.id); renderTicket();
 });
 $('availBtn').addEventListener('click', () => { manage = !manage; renderGrid(); });
 $('lines').addEventListener('click', e => {
