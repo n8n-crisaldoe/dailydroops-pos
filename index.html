@@ -176,6 +176,10 @@ input{font:inherit;font-size:16px;border:1px solid var(--line);background:var(--
 .diff.ok{background:var(--cash-soft);color:var(--cash)}.diff.short{background:#fde8e3;color:#b5432b}.diff.over{background:#fff4dc;color:#9a6200}
 .sent{background:var(--cash-soft);color:var(--cash);border-radius:12px;padding:10px 12px;font-weight:600;font-size:14px;white-space:pre-wrap}
 .demo{margin:2px 16px 0;font-size:13px;color:var(--muted)}
+.sync{border:0;border-radius:999px;padding:4px 10px;font-size:13px;font-weight:700;background:#fff4dc;color:#9a6200}
+.sync.bad{background:#fde8e3;color:#b5432b}
+.failbox{margin:8px 16px 0;padding:12px 14px;border-radius:12px;background:#fde8e3;color:#b5432b;display:grid;gap:8px;font-size:14px;font-weight:600}
+.failbox .row{display:flex;gap:8px;flex-wrap:wrap}.failbox button{min-height:40px;padding:0 14px;border:1px solid #b5432b;background:#fff;color:#b5432b;border-radius:10px;font-weight:700}
 .prev{display:grid;gap:4px;font-size:14px}.prev b{font-size:15px}.prev .c{border-top:1px dashed var(--line);padding-top:6px;margin-top:2px}
 .prev .st{font-weight:800}.prev .st.ok{color:var(--cash)}.prev .st.bad{color:#b5432b}
 .corrbox{display:grid;gap:10px;background:#fff4dc;border-radius:14px;padding:12px 14px}
@@ -188,6 +192,7 @@ input{font:inherit;font-size:16px;border:1px solid var(--line);background:var(--
   <main>
     <header>
       <h1>New order</h1>
+      <button class="sync" id="sync" hidden></button>
       <span class="who" id="who">Loading…</span>
     </header>
     <div class="actions">
@@ -195,6 +200,7 @@ input{font:inherit;font-size:16px;border:1px solid var(--line);background:var(--
       <button class="avail" id="availBtn" aria-pressed="false" hidden>Sold out items</button>
       <button class="avail" id="shiftBtn" hidden>Close shift</button>
     </div>
+    <div class="failbox" id="failBox" hidden></div>
     <p class="demo"><span id="outNote" style="color:#b5432b;font-weight:600"></span></p>
     <div class="managebar" id="manageBar" hidden>Tap an item to mark it <b>sold out</b> or <b>available</b>. Sold-out marks reset automatically tomorrow.</div>
     <div class="search"><input id="q" type="search" placeholder="Search the menu (e.g. matcha)" aria-label="Search the menu"></div>
@@ -342,7 +348,7 @@ async function api(action, extra = {}) {
     const res = await fetch(API_URL, { method: 'POST', body: new URLSearchParams({ data: JSON.stringify({ action, initData, ...extra }) }), signal: ctrl.signal });
     let json = {};
     try { json = await res.json(); } catch (e) { throw new Error(`n8n answered with HTTP ${res.status} but no data.`); }
-    if (!json.ok) throw new Error(json.error || json.message || `Request failed (HTTP ${res.status}).`);
+    if (!json.ok) { const err = new Error(json.error || json.message || `Request failed (HTTP ${res.status}).`); err.business = res.status < 500; throw err; }
     return json;
   } catch (e) { if (e.name === 'AbortError') throw new Error('The connection timed out.'); throw e; }
   finally { clearTimeout(timer); }
@@ -510,40 +516,93 @@ function newOrderId() {
   return `SO-${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}-${Math.random().toString(36).slice(2, 6).toUpperCase().padEnd(4, 'X')}`;
 }
 
-// ---------- record the sale (same order ID on retry, so never saved twice) ----------
-async function record() {
+// ---------- record the sale: instant screen, saved in the background ----------
+// Each sale keeps its own order ID, so a retry can never save it twice.
+const QKEY = 'dd_pos_queue_v1';
+let queue = [], failed = [], flushing = false, retryTimer = null;
+try { const q = JSON.parse(localStorage.getItem(QKEY) || '{}'); queue = q.queue || []; failed = q.failed || []; } catch (e) {}
+function saveQueue() { try { localStorage.setItem(QKEY, JSON.stringify({ queue, failed })); } catch (e) {} renderSync(); }
+function renderSync() {
+  const b = $('sync'), n = queue.length;
+  b.hidden = !n && !failed.length;
+  b.className = 'sync' + (failed.length ? ' bad' : '');
+  b.textContent = failed.length ? `⚠ ${failed.length} NOT saved` : `⏳ Saving ${n} sale${n === 1 ? '' : 's'}…`;
+  const f = failed[0], box = $('failBox');
+  box.hidden = !f;
+  if (f) box.innerHTML = `<div>Sale NOT saved: ${esc(f.label)}<br>${esc(f.error)}</div>
+    <div class="row"><button type="button" id="failFix">Put it back in the order</button><button type="button" id="failDrop">Discard</button></div>`;
+  if (tg && tg.enableClosingConfirmation) { if (n) tg.enableClosingConfirmation(); else tg.disableClosingConfirmation(); }
+}
+async function flush() {
+  if (flushing || !queue.length) return;
+  flushing = true; clearTimeout(retryTimer);
+  while (queue.length) {
+    const job = queue[0];
+    try {
+      const r = await api('sale', job.sale);
+      queue.shift(); saveQueue(); confirmed(job, r);
+    } catch (e) {
+      job.tries = (job.tries || 0) + 1;
+      if (e.business || job.tries >= 8) { // a real problem (e.g. sold out): stop and tell the staff
+        queue.shift(); failed.push({ ...job, error: e.message }); saveQueue();
+        if (/sold out|not on the menu/i.test(e.message)) loadMenu();
+        if (tg && tg.HapticFeedback) tg.HapticFeedback.notificationOccurred('error');
+        continue;
+      }
+      saveQueue(); retryTimer = setTimeout(flush, 5000); break; // no signal: try again in 5 seconds
+    }
+  }
+  flushing = false;
+}
+function confirmed(job, r) {
+  if (lastSale && lastSale.order_id === job.sale.order_id) {
+    lastSale.summary = `#${r.order_no} · ${job.count} items · ${peso(r.total)}`; lastSale.saved = true;
+    if ($('done').classList.contains('show')) {
+      $('doneMsg').textContent = r.message;
+      $('doneRef').textContent = `#${r.order_no}${r.customer_name ? ' · ' + r.customer_name : ''} · ${r.order_id}`;
+      $('undoSale').textContent = 'Void this sale'; $('undoSale').disabled = false;
+    }
+  }
+}
+function record() {
   if (busy || problem()) return;
-  if (!orderId) orderId = newOrderId();
-  busy = true; $('err').textContent = ''; renderTicket();
-  try {
-    const r = await api('sale', {
-      order_id: orderId,
-      customer_name: $('cname').value.trim().slice(0, 40),
-      order_type: otype,
-      items: cart.map(l => ({ item_id: l.id, qty: l.q, addons: l.add, note: l.note })),
-      payment_method: pay,
-      gcash_amount: pay === 'SPLIT' ? gcAmt() : '',
-      gcash_ref: pay !== 'CASH' ? refNo() : '',
-      cash_received: pay !== 'GCASH' ? (tendered() || '') : '',
-      receipt_photo: pay !== 'CASH' ? photo : '',
-    });
-    const due = cashDue(), v = tendered();
-    lastSale = { order_id: r.order_id, summary: `#${r.order_no} · ${count()} items · ${peso(r.total)}` };
-    $('doneMsg').textContent = r.message;
-    $('doneRef').textContent = `#${r.order_no}${r.customer_name ? ' · ' + r.customer_name : ''} · ${r.order_id}`;
-    $('doneMeta').textContent = (r.receipt_ref ? `Receipt ${r.receipt_ref} saved · ` : '') + peso(r.total) +
-      (pay === 'SPLIT' ? ` · GCash ${peso(gcAmt())} + cash ${peso(due)}` : '') +
-      (pay !== 'CASH' ? ' · GCash to be verified by the owner' : '') +
-      (pay !== 'GCASH' && v >= due ? ` · change ${peso(money(v - due))}` : '');
-    $('barTicket').textContent = r.bar_ticket || '';
-    $('barCard').hidden = !r.bar_ticket;
-    $('undoSale').textContent = 'Void this sale'; $('undoSale').disabled = false;
-    $('done').classList.add('show'); $('next').focus();
-    if (tg && tg.HapticFeedback) tg.HapticFeedback.notificationOccurred('success');
-  } catch (e) {
-    $('err').textContent = 'NOT saved: ' + e.message + ' Tap Record sale to try again.';
-    if (/sold out|not on the menu/i.test(e.message)) loadMenu();
-  } finally { busy = false; renderTicket(); }
+  const due = cashDue(), v = tendered(), t = total(), c = count();
+  const sale = {
+    order_id: newOrderId(),
+    customer_name: $('cname').value.trim().slice(0, 40),
+    order_type: otype,
+    items: cart.map(l => ({ item_id: l.id, qty: l.q, addons: l.add, note: l.note })),
+    payment_method: pay,
+    gcash_amount: pay === 'SPLIT' ? gcAmt() : '',
+    gcash_ref: pay !== 'CASH' ? refNo() : '',
+    cash_received: pay !== 'GCASH' ? (tendered() || '') : '',
+    receipt_photo: pay !== 'CASH' ? photo : '',
+  };
+  const job = { sale, count: c, label: `${c} item${c === 1 ? '' : 's'} · ${peso(t)} · ${{ CASH: 'Cash', GCASH: 'GCash', SPLIT: 'Split' }[pay]}`,
+    cart: JSON.parse(JSON.stringify(cart)), pay, photo, gc: gcAmt(), name: sale.customer_name, otype };
+  queue.push(job); saveQueue();
+  lastSale = { order_id: sale.order_id, summary: job.label, saved: false };
+  $('doneMsg').textContent = `Sale recorded · ${job.label}`;
+  $('doneRef').textContent = `${sale.customer_name ? sale.customer_name + ' · ' : ''}saving in the background…`;
+  $('doneMeta').textContent = peso(t) +
+    (pay === 'SPLIT' ? ` · GCash ${peso(gcAmt())} + cash ${peso(due)}` : '') +
+    (pay !== 'CASH' ? ' · GCash to be verified by the owner' : '') +
+    (pay !== 'GCASH' && v >= due ? ` · change ${peso(money(v - due))}` : '');
+  $('barCard').hidden = true;
+  $('undoSale').textContent = 'Void (after it is saved)'; $('undoSale').disabled = true;
+  $('done').classList.add('show'); $('next').focus();
+  if (tg && tg.HapticFeedback) tg.HapticFeedback.notificationOccurred('success');
+  flush();
+}
+function askSure(msg, yes) { if (tg && tg.showConfirm) tg.showConfirm(msg, ok => { if (ok) yes(); }); else if (confirm(msg)) yes(); }
+function fixFailed() {
+  const f = failed.shift(); if (!f) return; saveQueue();
+  reset();
+  cart = f.cart; lineSeq = Math.max(lineSeq, ...cart.map(l => l.k)); $('cname').value = f.name || ''; setType(f.otype || 'DINE_IN');
+  setPay(f.pay); if (f.pay === 'SPLIT') $('gcAmt').value = f.gc || '';
+  if (f.photo) { photo = f.photo; $('thumbImg').src = 'data:image/jpeg;base64,' + photo; $('thumb').hidden = false; $('snap').hidden = true; }
+  $('err').textContent = 'NOT saved before: ' + f.error + ' Check the order, then tap Record sale again.';
+  $('ticket').classList.add('open'); $('bar').setAttribute('aria-expanded', 'true'); renderGrid(); renderTicket();
 }
 function reset() {
   cart = []; openPicker = null; orderId = ''; $('cname').value = ''; setType('DINE_IN');
@@ -707,6 +766,12 @@ $('go').addEventListener('click', record);
 $('gcRef').addEventListener('input', () => { changed(); renderTicket(); });
 $('clear').addEventListener('click', () => { if (count() && !busy) { cart = []; openPicker = null; changed(); renderGrid(); renderTicket(); toast('Order cleared'); } });
 $('next').addEventListener('click', reset);
+$('failBox').addEventListener('click', e => {
+  if (e.target.id === 'failFix') fixFailed();
+  if (e.target.id === 'failDrop') askSure('Discard this unsaved sale? It will not be recorded.', () => { failed.shift(); saveQueue(); });
+});
+$('sync').addEventListener('click', () => { if (failed.length) $('failBox').scrollIntoView({ behavior: 'smooth' }); else flush(); });
+window.addEventListener('online', flush);
 $('recentBtn').addEventListener('click', openRecent);
 $('recentClose').addEventListener('click', () => { $('recent').hidden = true; });
 $('recentList').addEventListener('click', e => { const b = e.target.closest('[data-void]'); if (b) askVoid(b.dataset.void, b.dataset.sum); });
@@ -719,7 +784,7 @@ $('reasons').addEventListener('click', e => {
 $('voidOther').addEventListener('input', () => { $('voidGo').disabled = !reasonText(); });
 $('voidGo').addEventListener('click', doVoid);
 $('voidCancel').addEventListener('click', () => { $('voidBox').hidden = true; });
-$('undoSale').addEventListener('click', () => { if (lastSale) askVoid(lastSale.order_id, lastSale.summary); });
+$('undoSale').addEventListener('click', () => { if (lastSale && lastSale.saved) askVoid(lastSale.order_id, lastSale.summary); });
 $('shiftBtn').addEventListener('click', openShift);
 $('shiftClose').addEventListener('click', () => { $('shift').hidden = true; });
 $('shift').addEventListener('input', renderShift);
@@ -737,6 +802,7 @@ $('shReasons').addEventListener('click', e => {
 
 renderTicket();
 loadMenu();
+renderSync(); flush();
 }
 </script>
 </body>
