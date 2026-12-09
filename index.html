@@ -176,6 +176,11 @@ input{font:inherit;font-size:16px;border:1px solid var(--line);background:var(--
 .diff.ok{background:var(--cash-soft);color:var(--cash)}.diff.short{background:#fde8e3;color:#b5432b}.diff.over{background:#fff4dc;color:#9a6200}
 .sent{background:var(--cash-soft);color:var(--cash);border-radius:12px;padding:10px 12px;font-weight:600;font-size:14px;white-space:pre-wrap}
 .demo{margin:2px 16px 0;font-size:13px;color:var(--muted)}
+.prev{display:grid;gap:4px;font-size:14px}.prev b{font-size:15px}.prev .c{border-top:1px dashed var(--line);padding-top:6px;margin-top:2px}
+.prev .st{font-weight:800}.prev .st.ok{color:var(--cash)}.prev .st.bad{color:#b5432b}
+.corrbox{display:grid;gap:10px;background:#fff4dc;border-radius:14px;padding:12px 14px}
+.corrbox p{margin:0;font-size:13px;color:var(--muted)}
+.modebtn{min-height:44px;border:1px solid var(--line);background:var(--card);border-radius:12px;font-weight:700}
 </style>
 </head>
 <body>
@@ -281,6 +286,14 @@ input{font:inherit;font-size:16px;border:1px solid var(--line);background:var(--
       <div class="kv"><span>GCash sales today (not in the drawer)</span><b id="shGc">PHP 0</b></div>
       <div class="kv big"><span>Expected in the drawer</span><b id="shExp">PHP 0</b></div>
     </div>
+    <div class="box prev" id="shPrev" hidden></div>
+    <button type="button" class="modebtn" id="shCorrBtn" hidden>Correct this count</button>
+    <div class="corrbox" id="shCorr" hidden>
+      <b>Correcting today's count</b>
+      <p>The original count is kept. Count the drawer again below and give the reason. The owners are notified.</p>
+      <div class="reasons" id="shReasons" role="group" aria-label="Reason for the correction"></div>
+      <input id="shReasonOther" placeholder="Type the reason" hidden aria-label="Other reason" maxlength="120">
+    </div>
     <h2 style="margin:4px 0 0">Count the drawer</h2>
     <div class="denoms" id="denoms"></div>
     <div class="kv big" style="display:flex;justify-content:space-between"><span>Counted</span><b id="shCount">PHP 0</b></div>
@@ -318,6 +331,8 @@ let cats = [], cat = '', query = '';
 let cart = [], lineSeq = 0, openPicker = null; // cart line: {k, id, q, note, add: [addonIds]}
 let otype = 'DINE_IN', pay = '', photo = '', busy = false, manage = false, orderId = '';
 let lastSale = null, voidTarget = '', voidReason = '', todayTotals = { cash: 0, gcash: 0 };
+let todayShift = null, correcting = false, corrReason = '';
+const CORR_REASONS = ['Cash found', 'Wrong payment recorded (voided and re-entered)', 'Counting mistake', 'Other'];
 
 // ---------- talking to n8n (one request per action) ----------
 async function api(action, extra = {}) {
@@ -554,6 +569,7 @@ async function toggleOut(m) {
 async function loadRecent() {
   const r = await api('recent');
   todayTotals = { cash: Number(r.cash_today || 0), gcash: Number(r.gcash_today || 0) };
+  todayShift = r.shift || null;
   return r.sales || [];
 }
 async function openRecent() {
@@ -596,21 +612,40 @@ function renderShift() {
   const diff = money(counted - exp), box = $('shDiff');
   box.className = 'diff ' + (diff === 0 ? 'ok' : diff < 0 ? 'short' : 'over');
   box.innerHTML = `<span>${diff === 0 ? 'Balanced' : diff < 0 ? 'Short' : 'Over'}</span><b>${diff === 0 ? peso(0) : (diff < 0 ? '−' : '+') + peso(Math.abs(diff))}</b>`;
+  $('shSend').textContent = $('shSend').disabled ? $('shSend').textContent : (correcting ? 'Submit correction to owners' : 'Submit count to owners');
   return { counted, ds };
+}
+const stText = d => d === 0 ? 'BALANCED' : d < 0 ? `SHORT ${peso(Math.abs(d))}` : `OVER ${peso(d)}`;
+const corrText = () => corrReason === 'Other' ? $('shReasonOther').value.trim() : corrReason;
+function renderPrev() {
+  const t = todayShift;
+  $('shPrev').hidden = !t; $('shCorrBtn').hidden = !(t && t.can_correct);
+  if (!t) { correcting = false; $('shCorr').hidden = true; return; }
+  const line = (c, head) => `<div class="${head ? '' : 'c'}"><b>${esc(head || 'Correction')} ${esc(c.time)} · ${esc(c.staff_name)}</b>${c.reason ? `<div>Reason: ${esc(c.reason)}</div>` : ''}
+    <div>Expected ${peso(c.expected)} · Counted ${peso(c.counted)} · <span class="st ${c.difference === 0 ? 'ok' : 'bad'}">${stText(c.difference)}</span></div></div>`;
+  $('shPrev').innerHTML = line(t.original, 'Already counted today:') + t.corrections.map(c => line(c)).join('');
+  $('shCorrBtn').textContent = correcting ? 'Cancel correction' : 'Correct this count';
+  $('shCorr').hidden = !correcting;
 }
 async function openShift() {
   $('shift').hidden = false; $('shSent').hidden = true; $('shSend').disabled = true; $('shSend').textContent = 'Loading today\'s sales…';
-  try { await loadRecent(); $('shSend').disabled = false; $('shSend').textContent = 'Submit count to owners'; }
+  correcting = false; corrReason = ''; $('shReasonOther').value = ''; $('shReasonOther').hidden = true;
+  $('shReasons').innerHTML = CORR_REASONS.map(r => `<button type="button" data-cr="${esc(r)}" aria-pressed="false">${esc(r)}</button>`).join('');
+  todayShift = null; renderPrev();
+  try { await loadRecent(); $('shSend').disabled = false; $('shSend').textContent = 'Submit count to owners'; renderPrev(); }
   catch (e) { $('shSend').textContent = 'Could not load sales'; toast(e.message); }
   renderShift();
 }
 async function sendShift() {
   const { counted, ds } = renderShift();
+  if (correcting && corrText().length < 3) return toast('Choose or type the reason for the correction');
   $('shSend').disabled = true; $('shSend').textContent = 'Sending…';
   try {
-    const r = await api('shift', { opening_float: parseFloat($('float').value) || 0, counted_cash: counted, denominations: ds });
+    const extra = correcting && todayShift ? { corrects: todayShift.original.count_id, reason: corrText() } : {};
+    const r = await api('shift', { opening_float: parseFloat($('float').value) || 0, counted_cash: counted, denominations: ds, ...extra });
     $('shSent').hidden = false; $('shSent').textContent = r.message;
     $('shSend').textContent = 'Sent';
+    try { await loadRecent(); correcting = false; renderPrev(); } catch (e) {}
   } catch (e) { $('shSend').disabled = false; $('shSend').textContent = 'Submit count to owners'; toast('Not sent: ' + e.message); }
 }
 $('denoms').innerHTML = DENOMS.map(d => `<div class="denom"><span>${d === 'Coins' ? 'Coins' : '₱' + d.toLocaleString('en-US')}</span>
@@ -689,6 +724,16 @@ $('shiftBtn').addEventListener('click', openShift);
 $('shiftClose').addEventListener('click', () => { $('shift').hidden = true; });
 $('shift').addEventListener('input', renderShift);
 $('shSend').addEventListener('click', sendShift);
+$('shCorrBtn').addEventListener('click', () => {
+  correcting = !correcting;
+  if (correcting && todayShift) $('float').value = todayShift.original.opening_float;
+  $('shSent').hidden = true; $('shSend').disabled = false; renderPrev(); renderShift();
+});
+$('shReasons').addEventListener('click', e => {
+  const b = e.target.closest('[data-cr]'); if (!b) return; corrReason = b.dataset.cr;
+  for (const x of $('shReasons').children) x.setAttribute('aria-pressed', x === b);
+  $('shReasonOther').hidden = corrReason !== 'Other'; if (corrReason === 'Other') $('shReasonOther').focus();
+});
 
 renderTicket();
 loadMenu();
