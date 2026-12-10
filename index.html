@@ -128,6 +128,8 @@ input{font:inherit;font-size:16px;border:1px solid var(--line);background:var(--
 .vbtn{min-height:44px;padding:0 16px;border:1px solid #b5432b;color:#b5432b;background:var(--card);border-radius:10px;font-weight:700}
 .r.voided{opacity:.6}.r.voided .t{text-decoration:line-through}.tagv{color:#b5432b;font-weight:800;font-size:13px}
 .sheet.modal{inset:auto 0 0 0;max-height:88dvh;border-radius:20px 20px 0 0;box-shadow:0 -10px 40px rgb(0 0 0/.25);z-index:8;gap:12px;padding:20px 16px}
+.vblock{margin:0;color:#b5432b;font-weight:600;font-size:15px;background:#fde8e3;border-radius:12px;padding:10px 12px}
+.rnote{font-size:12.5px;color:#b5432b;font-weight:600;max-width:150px;text-align:right}
 .modal h2{margin:0;font-size:22px}.vinfo{margin:0;font-weight:600}.vnote{margin:0;font-size:13px;color:var(--muted)}
 .reasons{display:flex;flex-wrap:wrap;gap:8px}.reasons button{min-height:44px;padding:0 14px;border:1px solid var(--line);background:var(--card);border-radius:12px;font-weight:600}
 .reasons button[aria-pressed=true]{border-color:#b5432b;background:#fde8e3;color:#b5432b}
@@ -286,7 +288,8 @@ input{font:inherit;font-size:16px;border:1px solid var(--line);background:var(--
   <p class="vinfo" id="voidInfo"></p>
   <div class="reasons" id="reasons" role="group" aria-label="Reason for the void"></div>
   <input id="voidOther" placeholder="Type the reason" hidden aria-label="Other reason">
-  <p class="vnote">The sale stays in the records, marked as voided. GCash refunds are done manually.</p>
+  <p class="vblock" id="voidBlock" hidden></p>
+  <p class="vnote" id="voidNote">The sale stays in the records, marked as voided. GCash refunds are done manually.</p>
   <button class="danger" id="voidGo" disabled>Void sale</button>
   <button class="clear" id="voidCancel">Keep the sale</button>
 </div>
@@ -358,6 +361,8 @@ let cats = [], cat = '', query = '';
 let cart = [], lineSeq = 0, openPicker = null; // cart line: {k, id, q, note, add: [addonIds]}
 let otype = 'DINE_IN', pay = '', photo = '', busy = false, manage = false, orderId = '';
 let lastSale = null, voidTarget = '', voidReason = '', todayTotals = { cash: 0, gcash: 0 };
+let ME = { role: '', staff_id: '' }, VOID_MIN = 5;
+const isBoss = () => ['owner', 'manager'].includes(String(ME.role).toLowerCase());
 let todayShift = null, correcting = false, corrReason = '';
 const CORR_REASONS = ['Cash found', 'Wrong payment recorded (voided and re-entered)', 'Counting mistake', 'Other'];
 
@@ -389,7 +394,8 @@ function applyMenu(r) {
   cats = [...(BEST.length ? ['Best sellers'] : []), ...new Set(MENU.map(m => m.cat)), 'All'];
   if (!cats.includes(cat)) cat = cats[0];
   cart = cart.filter(l => byId.has(l.id) && !byId.get(l.id).out);
-  if (r.staff) $('who').textContent = `Staff: ${r.staff.name}`;
+  if (r.staff) { $('who').textContent = `Staff: ${r.staff.name}`; ME = { role: r.staff.role || '', staff_id: r.staff.staff_id || '' }; }
+  if (r.void_window_min) VOID_MIN = Number(r.void_window_min);
   for (const id of ['recentBtn', 'availBtn', 'wasteBtn', 'shiftBtn']) $(id).hidden = false;
   renderCats(); renderGrid(); renderTicket();
 }
@@ -612,7 +618,7 @@ function record() {
   const job = { sale, count: c, label: `${c} item${c === 1 ? '' : 's'} · ${peso(t)} · ${{ CASH: 'Cash', GCASH: 'GCash', SPLIT: 'Split' }[pay]}`,
     cart: JSON.parse(JSON.stringify(cart)), pay, photo, gc: gcAmt(), name: sale.customer_name, otype };
   queue.push(job); saveQueue();
-  lastSale = { order_id: sale.order_id, summary: job.label, saved: false };
+  lastSale = { order_id: sale.order_id, summary: job.label, saved: false, at: Date.now() };
   $('doneMsg').textContent = `Sale recorded · ${job.label}`;
   $('doneRef').textContent = `${sale.customer_name ? sale.customer_name + ' · ' : ''}saving in the background…`;
   $('doneMeta').textContent = peso(t) +
@@ -675,13 +681,17 @@ async function openRecent() {
     const list = await loadRecent();
     $('recentList').innerHTML = list.length ? list.map(s => `<div class="r${s.voided ? ' voided' : ''}">
       <div><div class="t">#${esc(s.order_no || '?')}${s.customer_name ? ' ' + esc(s.customer_name) : ''} · ${esc(s.time)} · ${peso(s.total)} · ${esc(s.method)}</div><div class="sub">${esc(s.order_id)}${s.receipt_ref ? ' · ' + esc(s.receipt_ref) : ''} · ${esc(s.staff_id)}</div></div>
-      ${s.voided ? '<span class="tagv">VOIDED</span>' : `<button class="vbtn" data-void="${esc(s.order_id)}" data-sum="${esc('#' + (s.order_no || '?') + ' · ' + s.items + ' · ' + peso(s.total))}">Void</button>`}
+      ${s.voided ? '<span class="tagv">VOIDED</span>' : s.can_void === false ? `<span class="rnote">${esc(s.void_note || 'Ask a manager or owner to void it.')}</span>` : `<button class="vbtn" data-void="${esc(s.order_id)}" data-sum="${esc('#' + (s.order_no || '?') + ' · ' + s.items + ' · ' + peso(s.total))}" ${s.void_note ? `title="${esc(s.void_note)}"` : ''}>Void</button>`}
       <div class="i">${esc(s.items)}</div></div>`).join('') : '<div class="state"><b>No sales yet today</b></div>';
   } catch (e) { $('recentList').innerHTML = `<div class="state"><b>Could not load sales</b>${esc(e.message)}</div>`; }
 }
-function askVoid(id, summary) {
+function askVoid(id, summary, blocked) {
   voidTarget = id; voidReason = '';
   $('voidInfo').textContent = summary;
+  $('voidBlock').hidden = !blocked; $('voidBlock').textContent = blocked || '';
+  $('reasons').hidden = !!blocked; $('voidGo').hidden = !!blocked; $('voidNote').hidden = !!blocked;
+  $('voidTitle').textContent = blocked ? 'You can\'t void this sale' : 'Void this sale?';
+  $('voidCancel').textContent = blocked ? 'OK' : 'Keep the sale';
   $('reasons').innerHTML = REASONS.map(r => `<button type="button" data-r="${esc(r)}" aria-pressed="false">${esc(r)}</button>`).join('');
   $('voidOther').value = ''; $('voidOther').hidden = true; $('voidGo').disabled = true; $('voidGo').textContent = 'Void sale'; $('voidBox').hidden = false;
 }
@@ -694,7 +704,11 @@ async function doVoid() {
     $('voidBox').hidden = true; toast(r.message || 'Sale voided');
     if (lastSale && lastSale.order_id === voidTarget) { $('undoSale').textContent = 'Voided'; $('undoSale').disabled = true; }
     if (!$('recent').hidden) openRecent();
-  } catch (e) { $('voidGo').disabled = false; $('voidGo').textContent = 'Void sale'; toast('Not voided: ' + e.message); }
+  } catch (e) {
+    $('voidGo').disabled = false; $('voidGo').textContent = 'Void sale';
+    if (e.business) askVoid(voidTarget, $('voidInfo').textContent, e.message); // a refusal stays on screen, in red
+    else toast('Not voided: ' + e.message);
+  }
 }
 
 // ---------- close shift ----------
@@ -868,7 +882,11 @@ $('reasons').addEventListener('click', e => {
 $('voidOther').addEventListener('input', () => { $('voidGo').disabled = !reasonText(); });
 $('voidGo').addEventListener('click', doVoid);
 $('voidCancel').addEventListener('click', () => { $('voidBox').hidden = true; });
-$('undoSale').addEventListener('click', () => { if (lastSale && lastSale.saved) askVoid(lastSale.order_id, lastSale.summary); });
+$('undoSale').addEventListener('click', () => {
+  if (!lastSale || !lastSale.saved) return;
+  const late = !isBoss() && lastSale.at && Date.now() - lastSale.at > VOID_MIN * 60000;
+  askVoid(lastSale.order_id, lastSale.summary, late ? `More than ${VOID_MIN} minutes have passed since this sale. Ask a manager or owner to void it.` : '');
+});
 $('shiftBtn').addEventListener('click', openShift);
 $('shiftClose').addEventListener('click', () => { $('shift').hidden = true; });
 $('shift').addEventListener('input', renderShift);
