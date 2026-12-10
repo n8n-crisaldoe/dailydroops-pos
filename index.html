@@ -184,6 +184,13 @@ input{font:inherit;font-size:16px;border:1px solid var(--line);background:var(--
 .prev .st{font-weight:800}.prev .st.ok{color:var(--cash)}.prev .st.bad{color:#b5432b}
 .corrbox{display:grid;gap:10px;background:#fff4dc;border-radius:14px;padding:12px 14px}
 .corrbox p{margin:0;font-size:13px;color:var(--muted)}
+.wlist{display:grid;gap:6px;margin:8px 0}
+.wrow{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:10px;border:1px solid var(--line);border-radius:12px;padding:8px 10px;background:var(--card)}
+.wrow.on{border-color:#b5432b;background:#fde8e3}
+.wrow .nm{font-weight:600;line-height:1.25}.wrow .nm small{display:block;font-weight:500;color:var(--muted,#777)}
+.wstep{display:flex;align-items:center;gap:6px}.wstep button{width:40px;height:40px;border-radius:10px;border:1px solid var(--line);background:var(--card);font-size:20px;font-weight:700}
+.wstep b{min-width:22px;text-align:center}
+.wfoot{position:sticky;bottom:0;background:var(--bg);padding:10px 0 4px;display:grid;gap:10px;border-top:1px solid var(--line)}
 .modebtn{min-height:44px;border:1px solid var(--line);background:var(--card);border-radius:12px;font-weight:700}
 </style>
 </head>
@@ -198,6 +205,7 @@ input{font:inherit;font-size:16px;border:1px solid var(--line);background:var(--
     <div class="actions">
       <button class="avail" id="recentBtn" hidden>Today's sales</button>
       <button class="avail" id="availBtn" aria-pressed="false" hidden>Sold out items</button>
+      <button class="avail" id="wasteBtn" hidden>Wastage</button>
       <button class="avail" id="shiftBtn" hidden>Close shift</button>
     </div>
     <div class="failbox" id="failBox" hidden></div>
@@ -281,6 +289,19 @@ input{font:inherit;font-size:16px;border:1px solid var(--line);background:var(--
   <p class="vnote">The sale stays in the records, marked as voided. GCash refunds are done manually.</p>
   <button class="danger" id="voidGo" disabled>Void sale</button>
   <button class="clear" id="voidCancel">Keep the sale</button>
+</div>
+
+<div class="sheet" id="waste" hidden role="dialog" aria-modal="true" aria-labelledby="wasteTitle">
+  <div class="sheethead"><h2 id="wasteTitle">Log wastage</h2><button class="avail" id="wasteClose">Close</button></div>
+  <p style="margin:0 0 6px">Spilled, remade or thrown away? Tap + on each item. It goes to the tracker's Wastage tab and the owners are told.</p>
+  <div class="search"><input id="wq" type="search" placeholder="Search the menu" aria-label="Search the menu for wastage"></div>
+  <div class="wlist" id="wlist"></div>
+  <div class="wfoot">
+    <div class="reasons" id="wReasons" role="group" aria-label="Reason for the wastage"></div>
+    <input id="wOther" placeholder="Type the reason" hidden aria-label="Other reason" maxlength="80">
+    <input id="wNote" placeholder="Note (optional), e.g. customer changed mind" aria-label="Note" maxlength="80">
+    <button class="go" id="wGo" disabled>Choose items first</button>
+  </div>
 </div>
 
 <div class="sheet" id="shift" hidden role="dialog" aria-modal="true" aria-labelledby="shiftTitle">
@@ -369,7 +390,7 @@ function applyMenu(r) {
   if (!cats.includes(cat)) cat = cats[0];
   cart = cart.filter(l => byId.has(l.id) && !byId.get(l.id).out);
   if (r.staff) $('who').textContent = `Staff: ${r.staff.name}`;
-  for (const id of ['recentBtn', 'availBtn', 'shiftBtn']) $(id).hidden = false;
+  for (const id of ['recentBtn', 'availBtn', 'wasteBtn', 'shiftBtn']) $(id).hidden = false;
   renderCats(); renderGrid(); renderTicket();
 }
 async function loadMenu() {
@@ -788,6 +809,53 @@ $('failBox').addEventListener('click', e => {
 });
 $('sync').addEventListener('click', () => { if (failed.length) $('failBox').scrollIntoView({ behavior: 'smooth' }); else flush(); });
 window.addEventListener('online', flush);
+// ---------- wastage (menu items spilled, remade or thrown away) ----------
+const WASTE_REASONS = ['Spilled', 'Remade (wrong order)', 'Expired / spoiled', 'Burnt / overcooked', 'Other'];
+let waste = new Map(), wasteReason = '', wasteBusy = false;
+const wasteCount = () => [...waste.values()].reduce((s, q) => s + q, 0);
+function renderWaste() {
+  const q = $('wq').value.trim().toLowerCase();
+  const list = MENU_ALL.filter(m => !isAddon(m) && (!q || `${m.name} ${m.cat} ${m.v}`.toLowerCase().includes(q)));
+  const picked = list.filter(m => waste.has(m.id)), rest = list.filter(m => !waste.has(m.id));
+  $('wlist').innerHTML = [...picked, ...rest].slice(0, 80).map(m => `<div class="wrow${waste.has(m.id) ? ' on' : ''}"><div class="nm">${esc(label(m))}<small>${esc(m.cat)} · ${peso(m.p)}</small></div>
+    <div class="wstep"><button type="button" data-wm="${esc(m.id)}" aria-label="One less ${esc(label(m))}">−</button><b>${waste.get(m.id) || 0}</b><button type="button" data-wp="${esc(m.id)}" aria-label="One more ${esc(label(m))}">+</button></div></div>`).join('')
+    || '<div class="state"><b>No match</b></div>';
+  const n = wasteCount(), reason = wasteReason === 'Other' ? $('wOther').value.trim() : wasteReason;
+  $('wGo').disabled = wasteBusy || !n || !reason;
+  $('wGo').textContent = wasteBusy ? 'Saving…' : !n ? 'Choose items first' : !reason ? 'Choose a reason' : `Log ${n} wasted item${n > 1 ? 's' : ''}`;
+}
+function openWaste() {
+  waste = new Map(); wasteReason = ''; $('wq').value = ''; $('wOther').value = ''; $('wOther').hidden = true; $('wNote').value = '';
+  $('wReasons').innerHTML = WASTE_REASONS.map(r => `<button type="button" data-r="${esc(r)}" aria-pressed="false">${esc(r)}</button>`).join('');
+  $('waste').hidden = false; renderWaste();
+}
+$('wasteBtn').addEventListener('click', openWaste);
+$('wasteClose').addEventListener('click', () => { $('waste').hidden = true; });
+$('wq').addEventListener('input', renderWaste);
+$('wOther').addEventListener('input', renderWaste);
+$('wlist').addEventListener('click', e => {
+  const p = e.target.closest('[data-wp]'), m = e.target.closest('[data-wm]');
+  if (p) waste.set(p.dataset.wp, Math.min(50, (waste.get(p.dataset.wp) || 0) + 1));
+  if (m) { const v = (waste.get(m.dataset.wm) || 0) - 1; if (v > 0) waste.set(m.dataset.wm, v); else waste.delete(m.dataset.wm); }
+  if (p || m) renderWaste();
+});
+$('wReasons').addEventListener('click', e => {
+  const b = e.target.closest('[data-r]'); if (!b) return; wasteReason = b.dataset.r;
+  for (const x of $('wReasons').children) x.setAttribute('aria-pressed', x === b);
+  $('wOther').hidden = wasteReason !== 'Other'; if (wasteReason === 'Other') $('wOther').focus();
+  renderWaste();
+});
+$('wGo').addEventListener('click', async () => {
+  const reason = wasteReason === 'Other' ? $('wOther').value.trim() : wasteReason;
+  if (!wasteCount() || !reason || wasteBusy) return;
+  wasteBusy = true; renderWaste();
+  const id = 'WS-' + Date.now().toString(36).toUpperCase() + '-' + Math.random().toString(36).slice(2, 6).toUpperCase();
+  try {
+    const r = await api('wastage', { waste_id: id, reason, note: $('wNote').value.trim(), items: [...waste.entries()].map(([item_id, qty]) => ({ item_id, qty })) });
+    $('waste').hidden = true; toast(r.message || 'Wastage logged');
+  } catch (e) { toast('Not saved: ' + e.message); }
+  finally { wasteBusy = false; renderWaste(); }
+});
 $('recentBtn').addEventListener('click', openRecent);
 $('recentClose').addEventListener('click', () => { $('recent').hidden = true; });
 $('recentList').addEventListener('click', e => { const b = e.target.closest('[data-void]'); if (b) askVoid(b.dataset.void, b.dataset.sum); });
