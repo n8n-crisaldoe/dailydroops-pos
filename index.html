@@ -907,6 +907,31 @@ renderTicket();
 loadMenu();
 renderSync(); flush();
 }
+
+// Phones: tapping anywhere outside a box closes the keyboard; Enter/Done moves to the next box in the same list.
+(() => {
+  const isField = el => el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT' || el.isContentEditable);
+  const close = e => {
+    const a = document.activeElement;
+    if (!isField(a)) return;
+    const t = e.target;
+    if (isField(t) || (t.closest && (t.closest('button, a, [role=button], summary') || (t.closest('label') && t.closest('label').querySelector('input,textarea,select'))))) return;
+    a.blur();
+  };
+  document.addEventListener('touchstart', close, { passive: true, capture: true });
+  document.addEventListener('mousedown', close, true);
+  document.addEventListener('keydown', e => {
+    const a = e.target;
+    if (e.key !== 'Enter' || !isField(a) || a.tagName === 'TEXTAREA') return;
+    if (a.id === 'q' || a.id === 'wq') { a.blur(); return; }
+    const box = a.closest('.denoms, .box, .sheet, form') || document;
+    const list = [...box.querySelectorAll('input:not([type=file]):not([hidden]), textarea')].filter(x => x.offsetParent !== null);
+    const next = list[list.indexOf(a) + 1];
+    e.preventDefault();
+    if (next) next.focus(); else a.blur();
+  });
+  for (const el of document.querySelectorAll('input[type=number], input[inputmode=numeric]')) el.setAttribute('enterkeyhint', 'next');
+})();
 </script>
 </body>
 </html>
