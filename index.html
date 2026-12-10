@@ -308,12 +308,12 @@ input{font:inherit;font-size:16px;border:1px solid var(--line);background:var(--
 </div>
 
 <div class="sheet" id="shift" hidden role="dialog" aria-modal="true" aria-labelledby="shiftTitle">
-  <div class="sheethead"><h2 id="shiftTitle">Close shift: cash count</h2><button class="avail" id="shiftClose">Close</button></div>
+  <div class="sheethead"><h2 id="shiftTitle">Close shift: count the cash</h2><button class="avail" id="shiftClose">Close</button></div>
   <div class="shift">
     <div class="box">
       <label>Opening cash float (PHP)<input id="float" type="number" inputmode="numeric" value="1000" min="0"></label>
       <div class="kv"><span>Cash sales today</span><b id="shCash">PHP 0</b></div>
-      <div class="kv"><span>GCash sales today (not in the drawer)</span><b id="shGc">PHP 0</b></div>
+      <div class="kv"><span>GCash sales today (not in the drawer · the owner checks these)</span><b id="shGc">PHP 0</b></div>
       <div class="kv big"><span>Expected in the drawer</span><b id="shExp">PHP 0</b></div>
     </div>
     <div class="box prev" id="shPrev" hidden></div>
@@ -732,7 +732,8 @@ function renderPrev() {
   $('shPrev').hidden = !t; $('shCorrBtn').hidden = !(t && t.can_correct);
   if (!t) { correcting = false; $('shCorr').hidden = true; return; }
   const line = (c, head) => `<div class="${head ? '' : 'c'}"><b>${esc(head || 'Correction')} ${esc(c.time)} · ${esc(c.staff_name)}</b>${c.reason ? `<div>Reason: ${esc(c.reason)}</div>` : ''}
-    <div>Expected ${peso(c.expected)} · Counted ${peso(c.counted)} · <span class="st ${c.difference === 0 ? 'ok' : 'bad'}">${stText(c.difference)}</span></div></div>`;
+    <div>Cash: expected ${peso(c.expected)} · counted ${peso(c.counted)} · <span class="st ${c.difference === 0 ? 'ok' : 'bad'}">${stText(c.difference)}</span></div>${c.gcash_received === null || c.gcash_received === undefined ? '' :
+    `<div>GCash: sales ${peso(c.gcash_sales)} · in app ${peso(c.gcash_received)} · <span class="st ${c.gcash_difference === 0 ? 'ok' : 'bad'}">${stText(c.gcash_difference)}</span></div>`}</div>`;
   $('shPrev').innerHTML = line(t.original, 'Already counted today:') + t.corrections.map(c => line(c)).join('');
   $('shCorrBtn').textContent = correcting ? 'Cancel correction' : 'Correct this count';
   $('shCorr').hidden = !correcting;
