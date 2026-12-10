@@ -312,8 +312,8 @@ input{font:inherit;font-size:16px;border:1px solid var(--line);background:var(--
 <script>
 {
 // ================= SETTINGS: change only this line =================
-// Production URL of the Webhook node in "POS 04 – POS API" (Webhook node → Production URL).
-const API_URL = 'https://dailydroops-pos.duckdns.org/webhook/pos';
+// The fast POS server on your VPS. To go back to n8n, change it to 'https://dailydroops-pos.duckdns.org/webhook/pos'.
+const API_URL = 'https://dailydroops-pos.duckdns.org/app/pos';
 // ===================================================================
 const FOOD_CATS = ['Pasta', 'Rice Meal', 'Snacks'];
 const NOTE_CHIPS = { drink: ['Less ice', 'No ice', 'Less sugar', 'No sugar', 'Extra hot', 'Extra shot'], food: ['No onion', 'Spicy', 'Extra sauce', 'Well done'] };
@@ -340,14 +340,14 @@ let lastSale = null, voidTarget = '', voidReason = '', todayTotals = { cash: 0, 
 let todayShift = null, correcting = false, corrReason = '';
 const CORR_REASONS = ['Cash found', 'Wrong payment recorded (voided and re-entered)', 'Counting mistake', 'Other'];
 
-// ---------- talking to n8n (one request per action) ----------
+// ---------- talking to the POS server (one request per action) ----------
 async function api(action, extra = {}) {
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), 30000);
   try {
     const res = await fetch(API_URL, { method: 'POST', body: new URLSearchParams({ data: JSON.stringify({ action, initData, ...extra }) }), signal: ctrl.signal });
     let json = {};
-    try { json = await res.json(); } catch (e) { throw new Error(`n8n answered with HTTP ${res.status} but no data.`); }
+    try { json = await res.json(); } catch (e) { throw new Error(`The POS server answered with HTTP ${res.status} but no data.`); }
     if (!json.ok) { const err = new Error(json.error || json.message || `Request failed (HTTP ${res.status}).`); err.business = res.status < 500; throw err; }
     return json;
   } catch (e) { if (e.name === 'AbortError') throw new Error('The connection timed out.'); throw e; }
